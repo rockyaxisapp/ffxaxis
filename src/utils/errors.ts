@@ -1,0 +1,43 @@
+/**
+ * Turns Firebase failures into short, friendly messages that are safe to show
+ * in the UI (no internal codes, no user-enumeration leaks).
+ */
+export function friendlyAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : '';
+
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'That email address looks invalid.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Contact support for help.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'Incorrect email or password.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in instead.';
+    case 'auth/weak-password':
+      return 'Password is too weak. Use at least 8 characters with letters and numbers.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth/network-request-failed':
+      return 'No internet connection. Check your network and retry.';
+    case 'auth/missing-email':
+      return 'Enter your email address first.';
+    case 'auth/invalid-action-code':
+    case 'auth/expired-action-code':
+      return 'This password reset link has expired. Request a new one.';
+    case 'permission-denied':
+      return 'You do not have permission to perform this action.';
+    case 'unavailable':
+      return 'Service temporarily unavailable. Please try again.';
+    default:
+      if (err instanceof Error && err.message && !/^Firebase|^\[/.test(err.message)) {
+        return err.message;
+      }
+      return 'Something went wrong. Please try again.';
+  }
+}

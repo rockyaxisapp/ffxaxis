@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# React Native
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+android/
+ios/
+
+# Service account credentials — NEVER commit
+backend-service-account.json
+*service-account*.json
+*.pem
+.env
+.env.*
+!.env.example
+
+# Firebase
+.firebase/
+.firebaserc
+firebase.json
+!backend/firebase.json
+
+# Backend deploy
+.vercel/
+
+# Misc
+*.log
+.DS_Store
+coverage/

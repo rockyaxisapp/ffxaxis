@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "766005147936",
+    "project_id": "rockyaxisapp-ff",
+    "storage_bucket": "rockyaxisapp-ff.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766005147936:android:34e4cb88fe8d8407337f45",
+        "android_client_info": {
+          "package_name": "com.axis.ffx"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDHSd-McJu0tJEgyTNtgnndXRc3l_L7H9M"
+        }
+      ],
+      "services": {
+        "app_invite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
