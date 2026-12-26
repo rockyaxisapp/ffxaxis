@@ -9,6 +9,26 @@ export function friendlyAuthError(err: unknown): string {
       : '';
 
   switch (code) {
+    case 'invalid_credentials':
+      return 'Incorrect email or password.';
+    case 'email_in_use':
+      return 'An account with this email already exists. Try signing in instead.';
+    case 'weak_password':
+      return 'Password is too weak. Use at least 8 characters with letters and numbers.';
+    case 'invalid_email':
+      return 'That email address looks invalid.';
+    case 'account_disabled':
+      return 'This account has been disabled. Contact support for help.';
+    case 'session_revoked':
+    case 'auth_required':
+      return 'Your session has expired. Please sign in again.';
+    case 'too_many_requests':
+    case 'rate_limited':
+      return 'Too many attempts. Please wait a moment and try again.';
+    case 'network_error':
+      return 'No internet connection. Check your network and retry.';
+    case 'invalid_token':
+      return 'Your session is invalid. Please sign in again.';
     case 'auth/invalid-email':
       return 'That email address looks invalid.';
     case 'auth/user-disabled':

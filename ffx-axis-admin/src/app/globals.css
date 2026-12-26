@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background: #05070d;
+  color: #f2f6ff;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-border bg-surface p-5;
+  }
+  .input {
+    @apply w-full rounded-lg border border-border bg-raised px-3 py-2 text-sm text-white outline-none focus:border-primary;
+  }
+  .label {
+    @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply btn bg-primary text-white hover:bg-primaryBright;
+  }
+  .btn-secondary {
+    @apply btn border border-border bg-raised text-slate-200 hover:border-primary;
+  }
+  .btn-danger {
+    @apply btn border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20;
+  }
+  .btn-sm {
+    @apply px-2.5 py-1 text-xs;
+  }
+  .badge {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold;
+  }
+}

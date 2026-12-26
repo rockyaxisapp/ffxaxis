@@ -11,7 +11,6 @@ import {
 import {
   addDeviceToken,
   createGoogleUserProfile,
-  createIncompleteProfile,
   createUserProfile,
   getUserProfile,
   isUsernameAvailable,
@@ -54,20 +53,6 @@ userRouter.post(
       throw new ApiError(400, 'email_required', 'A verified account email is required');
     }
     const profile = await createUserProfile(req.session!.sub, email, input);
-    res.status(201).json({ ok: true, data: { user: profile } });
-  }),
-);
-
-/** POST /api/me/incomplete — records an authenticated account awaiting profile setup. */
-userRouter.post(
-  '/me/incomplete',
-  requireSession,
-  asyncHandler(async (req, res) => {
-    const email = req.session!.email?.trim().toLowerCase();
-    if (!email) {
-      throw new ApiError(400, 'email_required', 'A verified account email is required');
-    }
-    const profile = await createIncompleteProfile(req.session!.sub, email);
     res.status(201).json({ ok: true, data: { user: profile } });
   }),
 );

@@ -14,7 +14,9 @@
       "expo-status-bar",
       "expo-splash-screen",
       "expo-image-picker",
-      "@react-native-google-signin/google-signin"
+      "expo-notifications",
+      "@react-native-google-signin/google-signin",
+      "expo-audio"
     ],
     "ios": {
       "supportsTablet": true,

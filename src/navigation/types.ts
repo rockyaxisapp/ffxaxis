@@ -16,5 +16,28 @@ export type MainTabParamList = {
 
 export type RootStackParamList = {
   Auth: NavigatorScreenParams<AuthStackParamList>;
-  Main: NavigatorScreenParams<MainTabParamList>;
+  Main: NavigatorScreenParams<MainStackParamList>;
+};
+
+export type MainStackParamList = {
+  MainTabs: NavigatorScreenParams<MainTabParamList>;
+  ProductDetail: { productId: string };
+  AnnouncementDetail: { announcementId: string };
+  CreatorProfile: { creatorId: string };
+  Conversation: { conversationId: string; title: string; otherUserId?: string; isGroup?: boolean };
+  NewChat: undefined;
+  NewGroup: undefined;
+  GroupInfo: { conversationId: string };
+  UserProfile: { userId: string };
+  Call: {
+    callId: string;
+    kind: 'voice' | 'video';
+    isGroup: boolean;
+    conversationId: string;
+    role: 'caller' | 'callee';
+    room?: string;
+    token?: string;
+    url?: string;
+    peerName?: string;
+  };
 };

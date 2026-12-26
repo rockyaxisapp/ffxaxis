@@ -1,0 +1,72 @@
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import { Platform } from 'react-native';
+
+import { registerDeviceToken } from './communityService';
+
+/**
+ * Firebase Cloud Messaging registration via Expo's notification service.
+ *
+ * The app registers its device push token with the backend (`/api/community/
+ * device-token`), and the backend (Admin SDK) sends FCM messages. Android
+ * receives them through the project's google-services.json.
+ */
+
+let registered = false;
+
+export function configureNotificationHandler(): void {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
+
+/**
+ * Requests permission and registers the push token with the backend.
+ * Safe to call repeatedly; failures are non-fatal (notifications are optional).
+ */
+export async function registerForPushNotifications(): Promise<string | null> {
+  if (registered) return null;
+  try {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('community', {
+        name: 'Community notices',
+        importance: 4, // AndroidImportance.HIGH
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#38B6FF',
+      });
+    }
+
+    if (!Device.isDevice) {
+      // Emulators cannot receive real FCM pushes; skip registration.
+      return null;
+    }
+
+    const existing = await Notifications.getPermissionsAsync();
+    let status = existing.status;
+    if (status !== 'granted') {
+      const requested = await Notifications.requestPermissionsAsync();
+      status = requested.status;
+    }
+    if (status !== 'granted') return null;
+
+    const tokenResponse = await Notifications.getDevicePushTokenAsync();
+    const token = String(tokenResponse.data ?? '');
+    if (!token) return null;
+
+    await registerDeviceToken(token, Platform.OS === 'ios' ? 'ios' : 'android');
+    registered = true;
+    return token;
+  } catch (err) {
+    console.warn('[push] registration skipped:', err);
+    return null;
+  }
+}
+
+export function resetPushRegistration(): void {
+  registered = false;
+}

@@ -1,11 +1,7 @@
 import {
   GoogleAuthProvider,
-  createUserWithEmailAndPassword,
   getAdditionalUserInfo,
-  onAuthStateChanged,
-  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithCredential,
-  signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth';
@@ -17,54 +13,23 @@ import {
 } from '@react-native-google-signin/google-signin';
 
 import { getFirebaseAuth } from './firebase';
+import {
+  apiRequest,
+  clearBackendSession,
+  setBackendSession,
+  type BackendSession,
+} from './apiClient';
 import type { LoginInput, RegisterInput } from '../types/auth';
-
-/** Subscribes to Firebase Auth state changes (persisted session restored). */
-export function subscribeToAuthState(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(getFirebaseAuth(), callback);
-}
-
-/** Returns the currently signed-in Firebase user, if any. */
-export function getCurrentAuthUser(): User | null {
-  return getFirebaseAuth().currentUser;
-}
-
-export async function signInWithEmail(input: LoginInput): Promise<User> {
-  const credential = await signInWithEmailAndPassword(
-    getFirebaseAuth(),
-    input.email.trim().toLowerCase(),
-    input.password,
-  );
-  return credential.user;
-}
+import type { UserProfile } from '../types/user';
 
 /**
- * Creates the Firebase Auth account only.
- * The profile document is written by `createUserProfile` (transactional
- * username reservation). If that fails, the caller cleans up so no orphan
- * account is left behind.
+ * Auth service — all account lifecycle calls go through the backend API.
+ *
+ * The backend (Admin SDK) verifies credentials, creates accounts, sends
+ * password-reset emails and issues revocable session tokens. The app only
+ * uses the Firebase client SDK for Google sign-in, where Google requires a
+ * client-side credential exchange.
  */
-export async function createAuthAccount(input: RegisterInput): Promise<User> {
-  const credential = await createUserWithEmailAndPassword(
-    getFirebaseAuth(),
-    input.email.trim().toLowerCase(),
-    input.password,
-  );
-  return credential.user;
-}
-
-export async function signOutAuth(): Promise<void> {
-  await firebaseSignOut(getFirebaseAuth());
-  try {
-    await GoogleSignin.signOut();
-  } catch {
-    // Google sign-out is best-effort after Firebase has signed out.
-  }
-}
-
-export async function sendPasswordResetEmail(email: string): Promise<void> {
-  await firebaseSendPasswordResetEmail(getFirebaseAuth(), email.trim().toLowerCase());
-}
 
 /** Thrown when the user dismisses the Google account chooser. */
 export class GoogleSignInCancelledError extends Error {
@@ -80,12 +45,76 @@ export interface GoogleAuthResult {
   isNewUser: boolean;
 }
 
+/** Email/password sign-in through the backend (Admin SDK verified). */
+export async function signInWithEmail(input: LoginInput): Promise<UserProfile> {
+  const session = await apiRequest<BackendSession>('/api/auth/login', {
+    method: 'POST',
+    body: {
+      email: input.email.trim().toLowerCase(),
+      password: input.password,
+    },
+    authenticated: false,
+  });
+  await setBackendSession(session);
+  return session.user;
+}
+
+/**
+ * Creates the Firebase Auth account and profile server-side in one call.
+ * If the profile cannot be created, the backend rolls the Auth account back.
+ */
+export async function registerWithEmail(input: RegisterInput): Promise<UserProfile> {
+  const session = await apiRequest<BackendSession>('/api/auth/register', {
+    method: 'POST',
+    body: {
+      email: input.email.trim().toLowerCase(),
+      password: input.password,
+      realName: input.realName,
+      username: input.username,
+      ign: input.ign,
+      gameUid: input.gameUid,
+      gameRegion: input.gameRegion,
+      profileImageUrl: input.profileImageUrl ?? '',
+    },
+    authenticated: false,
+  });
+  await setBackendSession(session);
+  return session.user;
+}
+
+/** Sends the password-reset email through the backend (Admin SDK). */
+export async function sendPasswordResetEmail(email: string): Promise<void> {
+  await apiRequest<{ sent: boolean }>('/api/auth/forgot-password', {
+    method: 'POST',
+    body: { email: email.trim().toLowerCase() },
+    authenticated: false,
+  });
+}
+
+/** Revokes the backend session and signs out of Google (if applicable). */
+export async function signOutAuth(): Promise<void> {
+  try {
+    await apiRequest<{ loggedOut: boolean }>('/api/auth/logout', { method: 'POST' });
+  } catch {
+    // Even if the network call fails, the local session is dropped below.
+  }
+  await clearBackendSession();
+  try {
+    await GoogleSignin.signOut();
+  } catch {
+    // Google sign-out is best-effort.
+  }
+  try {
+    await firebaseSignOut(getFirebaseAuth());
+  } catch {
+    // Firebase client sign-out is best-effort.
+  }
+}
+
 /** Configures the native Google Sign-In module (idempotent). */
 export function configureGoogleSignIn(): void {
   const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim();
   GoogleSignin.configure({
-    // Required on Android to obtain an ID token. Falls back to the web client
-    // from google-services.json when not set explicitly.
     webClientId: webClientId || undefined,
     offlineAccess: false,
   });
@@ -126,4 +155,18 @@ export async function signInWithGoogleAuth(): Promise<GoogleAuthResult> {
     }
     throw err;
   }
+}
+
+/** Exchanges the current Firebase ID token (Google sign-in) for a backend session. */
+export async function exchangeFirebaseSession(): Promise<BackendSession> {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) throw new Error('Google sign-in did not complete. Please try again.');
+  const idToken = await user.getIdToken(true);
+  const session = await apiRequest<BackendSession>('/api/auth/session', {
+    method: 'POST',
+    body: { idToken },
+    authenticated: false,
+  });
+  await setBackendSession(session);
+  return session;
 }

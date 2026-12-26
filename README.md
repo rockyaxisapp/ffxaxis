@@ -5,11 +5,25 @@ the Firebase Admin SDK.
 
 ## Data and authentication architecture
 
-- Firebase Auth in the app handles email/password and Google sign-in.
-- The app exchanges the resulting Firebase ID token at `POST /api/auth/session`.
-- The backend issues a short-lived API session and performs all Firestore
-  profile reads and writes with the Admin SDK.
-- The app does not import or call the Firestore client SDK.
+- Email/password login, registration and password reset are handled by the
+  backend with the Firebase Admin SDK; the app never calls Firebase client
+  auth for those flows.
+  - `POST /api/auth/register` creates the Firebase Auth user and Firestore
+    profile in one atomic operation (rolling the Auth user back if the profile
+    fails), then issues a session.
+  - `POST /api/auth/login` verifies credentials server-side and issues a
+    session.
+  - `POST /api/auth/forgot-password` sends the reset email and returns the
+    same response whether or not the address exists (no user enumeration).
+- Google sign-in still uses the native Firebase client SDK for the Google
+  credential exchange; the resulting Firebase ID token is exchanged at
+  `POST /api/auth/session` for a backend session.
+- Backend sessions are signed JWTs with a unique `jti` and a server-side
+  `sessions/{jti}` record. `POST /api/auth/logout` deletes the record so the
+  session is revoked immediately, not just after expiry.
+- The app stores only the backend session (in secure storage) and performs all
+  Firestore profile reads and writes through the API with the Admin SDK. It
+  never imports the Firestore client SDK.
 - Firestore security rules deny all client reads and writes. The Admin SDK
   accesses Firestore on the trusted backend and is not subject to those rules.
 

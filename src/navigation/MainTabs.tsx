@@ -3,7 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import DeviceSpecsScreen from '../screens/tabs/DeviceSpecsScreen';
-import StoreScreen from '../screens/tabs/StoreScreen';
+import SensiScreen from '../screens/tabs/SensiScreen';
 import CommunityScreen from '../screens/tabs/CommunityScreen';
 import ChatsScreen from '../screens/tabs/ChatsScreen';
 import AdvancedScreen from '../screens/tabs/AdvancedScreen';
@@ -20,7 +20,7 @@ const TAB_META: Record<
 > = {
   DeviceSpecs: { label: 'Device', icon: 'phone-portrait-outline', iconActive: 'phone-portrait' },
   Store: { label: 'Sensi', icon: 'game-controller-outline', iconActive: 'game-controller' },
-  Community: { label: 'Community', icon: 'megaphone-outline', iconActive: 'megaphone' },
+  Community: { label: 'Notice', icon: 'megaphone-outline', iconActive: 'megaphone' },
   Chats: { label: 'Chats', icon: 'chatbubbles-outline', iconActive: 'chatbubbles' },
   Advanced: { label: 'Advanced', icon: 'grid-outline', iconActive: 'grid' },
 };
@@ -65,7 +65,7 @@ export function MainTabs() {
       })}
     >
       <Tab.Screen name="DeviceSpecs" component={DeviceSpecsScreen} />
-      <Tab.Screen name="Store" component={StoreScreen} />
+      <Tab.Screen name="Store" component={SensiScreen} />
       <Tab.Screen name="Community" component={CommunityScreen} />
       <Tab.Screen name="Chats" component={ChatsScreen} />
       <Tab.Screen name="Advanced" component={AdvancedScreen} />

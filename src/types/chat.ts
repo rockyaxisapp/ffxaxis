@@ -1,0 +1,152 @@
+export type ReactionType = 'like' | 'love' | 'laugh' | 'wow' | 'sad';
+
+export const CHAT_REACTIONS: { type: ReactionType; emoji: string; label: string }[] = [
+  { type: 'like', emoji: '👍', label: 'Like' },
+  { type: 'love', emoji: '❤️', label: 'Love' },
+  { type: 'laugh', emoji: '😂', label: 'Haha' },
+  { type: 'wow', emoji: '😮', label: 'Wow' },
+  { type: 'sad', emoji: '😢', label: 'Sad' },
+];
+
+export interface ChatUser {
+  uid: string;
+  username: string;
+  realName: string;
+  avatar: string;
+}
+
+export interface MessageAttachment {
+  url: string;
+  mimeType: string;
+  name: string;
+  size: number;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  waveform?: number[];
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  type: 'text' | 'image' | 'video' | 'file' | 'audio' | 'system';
+  text: string;
+  attachment: MessageAttachment | null;
+  replyToMessageId: string | null;
+  replyPreview: { id: string; senderId: string; text: string } | null;
+  reactions: Record<string, string[]>;
+  editedAt: string | null;
+  deletedForEveryone: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  isMine?: boolean;
+}
+
+export interface ConversationSummary {
+  id: string;
+  type: 'private' | 'group';
+  title: string;
+  picture: string;
+  otherUser: ChatUser | null;
+  lastMessage: { text: string; senderId: string; senderName: string; type: string; createdAt: string | null } | null;
+  lastActivityAt: string | null;
+  unreadCount: number;
+  muted: boolean;
+  pinned: boolean;
+  isGloballyPinned: boolean;
+  isFeatured: boolean;
+  isOfficial: boolean;
+  memberCount: number;
+  members: ChatUser[];
+}
+
+export interface PresenceState {
+  uid: string;
+  online: boolean;
+  lastSeenAt: string | null;
+  showOnlineStatus: boolean;
+  showLastSeen: boolean;
+}
+
+export interface GroupInfo {
+  id: string;
+  conversationId: string;
+  name: string;
+  description: string;
+  picture: string;
+  ownerId: string;
+  adminIds: string[];
+  visibility: 'public' | 'private';
+  isOfficial: boolean;
+  isGloballyPinned: boolean;
+  pinPriority: number;
+  pinExpiresAt: string | null;
+  isFeatured: boolean;
+  archived: boolean;
+  autoJoinNewUsers: boolean;
+  joinPolicy: 'invite_only' | 'open' | 'auto';
+  whoCanAddMembers: 'everyone' | 'admins';
+  whoCanEditInfo: 'everyone' | 'admins';
+  whoCanSendMessages: 'everyone' | 'admins' | 'selected';
+  senderRoles: string[];
+  whoCanManageMembership: 'owner' | 'admins';
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface GroupMember {
+  conversationId: string;
+  userId: string;
+  role: 'owner' | 'admin' | 'moderator' | 'member';
+  user: ChatUser;
+}
+
+export interface CallSession {
+  id: string;
+  kind: 'voice' | 'video';
+  conversationId: string;
+  roomName: string;
+  callerId: string;
+  isGroup: boolean;
+  status: 'ringing' | 'active' | 'ended' | 'missed' | 'rejected';
+  createdAt: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs: number;
+  participantIds: string[];
+  endedBy: string | null;
+  callerName?: string;
+  callerAvatar?: string;
+}
+
+export interface CallToken {
+  url: string;
+  room: string;
+  token: string;
+  expiresInSeconds: number;
+}
+
+export interface PrivacySettings {
+  showOnlineStatus: boolean;
+  showLastSeen: boolean;
+  showReadReceipts: boolean;
+  allowMessagesFrom: 'everyone' | 'contacts' | 'none';
+  allowCallsFrom: 'everyone' | 'contacts' | 'none';
+}
+
+export interface ChatNotificationPreferences {
+  newMessages: boolean;
+  groupMessages: boolean;
+  incomingCalls: boolean;
+  missedCalls: boolean;
+  groupInvitations: boolean;
+  messageReplies: boolean;
+}
+
+export interface ChatSettings {
+  messagingEnabled: boolean;
+  callsEnabled: boolean;
+  groupCallsEnabled: boolean;
+  maxUploadMb: number;
+}

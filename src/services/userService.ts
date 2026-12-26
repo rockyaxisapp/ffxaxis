@@ -1,6 +1,11 @@
 import type { EditableProfileFields, UserProfile } from '../types/user';
 import type { RegisterInput } from '../types/auth';
-import { ApiClientError, apiRequest, takeSessionProfile } from './apiClient';
+import {
+  ApiClientError,
+  apiRequest,
+  getSessionUser,
+  updateStoredUser,
+} from './apiClient';
 
 interface UserProfileResponse {
   user: Omit<UserProfile, 'createdAt' | 'updatedAt'> & {
@@ -51,14 +56,14 @@ export class ProfileNotFoundError extends Error {
 /** Reads only the authenticated user's profile through the backend API. */
 export async function getUserProfile(): Promise<UserProfile | null> {
   try {
-    const bootstrap = await takeSessionProfile<UserProfileResponse['user']>();
-    if (bootstrap.available) {
-      return bootstrap.profile ? mapProfile(bootstrap.profile) : null;
-    }
     const response = await apiRequest<UserProfileResponse>('/api/me');
-    return mapProfile(response.user);
+    const profile = mapProfile(response.user);
+    await updateStoredUser(profile);
+    return profile;
   } catch (err) {
-    if (err instanceof ApiClientError && err.code === 'profile_not_found') return null;
+    if (err instanceof ApiClientError && err.code === 'profile_not_found') {
+      return getSessionUser();
+    }
     throw err;
   }
 }
@@ -88,9 +93,9 @@ export async function createUserProfile(input: RegisterInput): Promise<UserProfi
   }
 }
 
-/** Creates a minimal server-owned profile for an interrupted registration. */
+/** Creates an incomplete server-owned profile for an interrupted registration. */
 export async function createIncompleteProfile(): Promise<UserProfile> {
-  const response = await apiRequest<UserProfileResponse>('/api/me/incomplete', {
+  const response = await apiRequest<UserProfileResponse>('/api/auth/incomplete', {
     method: 'POST',
   });
   return mapProfile(response.user);
@@ -105,7 +110,9 @@ export async function updateEditableProfile(
       method: 'PATCH',
       body: fields,
     });
-    return mapProfile(response.user);
+    const profile = mapProfile(response.user);
+    await updateStoredUser(profile);
+    return profile;
   } catch (err) {
     if (err instanceof ApiClientError && err.code === 'user_not_found') {
       throw new ProfileNotFoundError();

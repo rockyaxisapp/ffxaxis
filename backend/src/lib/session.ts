@@ -3,6 +3,8 @@ import { getEnv } from './env.js';
 
 export interface SessionClaims {
   sub: string; // Firebase uid
+  /** Unique session id, matches a `sessions/{jti}` record that controls revocation. */
+  jti?: string;
   email?: string;
   role: 'user' | 'admin' | 'moderator';
   displayName?: string;
@@ -35,6 +37,7 @@ export function verifySessionToken(token: string): SessionClaims {
 
   return {
     sub: decoded.sub,
+    jti: typeof decoded.jti === 'string' ? decoded.jti : undefined,
     email: typeof decoded.email === 'string' ? decoded.email : undefined,
     role:
       decoded.role === 'admin' || decoded.role === 'moderator' ? decoded.role : 'user',

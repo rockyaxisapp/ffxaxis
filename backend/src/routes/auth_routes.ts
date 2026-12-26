@@ -2,70 +2,31 @@ import { Router } from 'express';
 import { ApiError } from '../lib/errors.js';
 import { asyncHandler } from '../lib/async_handler.js';
 import { firebaseAuth } from '../lib/firebase.js';
-import { signSessionToken, tokenMaxAgeMs } from '../lib/session.js';
-import { getEnv } from '../lib/env.js';
-import { RefreshSchema, RegisterSchema } from '../schemas/auth_schemas.js';
+import { revokeSession } from '../lib/session_store.js';
 import {
-  ensureUserProfile,
-  getUserProfile,
-  type UserProfile,
-} from '../services/user_service.js';
+  ForgotPasswordSchema,
+  LoginSchema,
+  RefreshSchema,
+  RegisterWithProfileSchema,
+} from '../schemas/auth_schemas.js';
+import {
+  ensureIncompleteProfile,
+  issueSession,
+  loginWithPassword,
+  mapFirebaseAuthError,
+  registerAccount,
+  requestPasswordReset,
+} from '../services/auth_service.js';
+import { ensureUserProfile, getUserProfile } from '../services/user_service.js';
+import { requireSession } from '../middleware/auth.js';
 
 export const authRouter = Router();
 
 /**
- * Maps Firebase Auth error codes to safe API errors.
- * Login errors stay generic so they do not reveal whether an email exists.
- */
-function mapFirebaseAuthError(err: unknown): ApiError {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code: unknown }).code)
-      : '';
-
-  switch (code) {
-    case 'auth/email-already-exists':
-      return new ApiError(409, 'email_in_use', 'An account with this email already exists');
-    case 'auth/invalid-password':
-    case 'auth/weak-password':
-      return new ApiError(400, 'weak_password', 'Password must be at least 8 characters');
-    case 'auth/user-not-found':
-    case 'auth/wrong-password':
-    case 'auth/invalid-credential':
-      return new ApiError(401, 'invalid_credentials', 'Incorrect email or password');
-    case 'auth/invalid-id-token':
-    case 'auth/id-token-expired':
-      return new ApiError(401, 'invalid_token', 'Firebase session is invalid or expired');
-    case 'auth/too-many-requests':
-      return new ApiError(429, 'too_many_requests', 'Too many attempts. Try again later');
-    default:
-      return new ApiError(400, 'auth_error', 'Authentication failed');
-  }
-}
-
-function sessionResponse(profile: UserProfile) {
-  const env = getEnv();
-  const sessionToken = signSessionToken({
-    sub: profile.uid,
-    email: profile.email,
-    role: profile.role,
-  });
-
-  return {
-    ok: true as const,
-    data: {
-      sessionToken,
-      sessionExpiresInMs: tokenMaxAgeMs(env.JWT_EXPIRES_IN),
-      user: profile,
-    },
-  };
-}
-
-/**
  * POST /api/auth/session
  *
- * Exchanges a verified Firebase ID token for an API session without creating
- * or modifying a Firestore profile. All app data access uses this API session.
+ * Exchanges a verified Firebase ID token (e.g. from Google sign-in) for an
+ * API session. Does not create or modify a Firestore profile.
  */
 authRouter.post(
   '/session',
@@ -83,96 +44,77 @@ authRouter.post(
     if (profile && !profile.isActive) {
       throw new ApiError(403, 'account_disabled', 'This account has been disabled');
     }
-    const sessionToken = signSessionToken({
-      sub: decoded.uid,
-      email: decoded.email,
+
+    const session = await issueSession({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      realName: profile?.realName ?? '',
+      displayName: profile?.displayName ?? (typeof decoded.name === 'string' ? decoded.name : ''),
+      username: profile?.username ?? '',
+      ign: profile?.ign ?? '',
+      gameUid: profile?.gameUid ?? '',
+      gameRegion: profile?.gameRegion ?? '',
+      profileImageUrl:
+        profile?.profileImageUrl ?? (typeof decoded.picture === 'string' ? decoded.picture : ''),
+      photoUrl: profile?.photoUrl ?? (typeof decoded.picture === 'string' ? decoded.picture : ''),
       role: profile?.role ?? 'user',
-      displayName: typeof decoded.name === 'string' ? decoded.name : undefined,
-      photoUrl: typeof decoded.picture === 'string' ? decoded.picture : undefined,
-      provider: decoded.firebase?.sign_in_provider,
+      bio: profile?.bio ?? '',
+      provider:
+        profile?.provider ??
+        (decoded.firebase?.sign_in_provider === 'google.com' ? 'google' : 'password'),
+      createdAt: profile?.createdAt ?? null,
+      updatedAt: profile?.updatedAt ?? null,
+      isActive: !profile || profile.isActive !== false,
+      profileCompleted: profile?.profileCompleted ?? false,
     });
 
-    res.json({
-      ok: true,
-      data: {
-        sessionToken,
-        sessionExpiresInMs: tokenMaxAgeMs(getEnv().JWT_EXPIRES_IN),
-        profile,
-      },
-    });
+    res.json({ ok: true, data: session });
   }),
 );
 
 /**
  * POST /api/auth/register
  *
- * Creates the Firebase Auth user and the matching Firestore profile.
- * The app is expected to sign in with Firebase Auth afterwards to obtain
- * its own ID token (keeps the password out of subsequent requests).
+ * Creates the Firebase Auth account and the matching Firestore profile in one
+ * Admin SDK operation. If the profile cannot be saved (e.g. username taken),
+ * the Auth account is rolled back. Returns an API session on success.
  */
 authRouter.post(
   '/register',
   asyncHandler(async (req, res) => {
-    const input = RegisterSchema.parse(req.body);
-
-    let userRecord;
-    try {
-      userRecord = await firebaseAuth().createUser({
-        email: input.email,
-        password: input.password,
-        displayName: input.displayName,
-        emailVerified: false,
-      });
-    } catch (err) {
-      throw mapFirebaseAuthError(err);
-    }
-
-    const profile = await ensureUserProfile({
-      uid: userRecord.uid,
-      email: input.email,
-      displayName: input.displayName,
-    });
-
-    res.status(201).json(sessionResponse(profile));
+    const input = RegisterWithProfileSchema.parse(req.body);
+    const session = await registerAccount(input);
+    res.status(201).json({ ok: true, data: session });
   }),
 );
 
 /**
  * POST /api/auth/login
  *
- * The Flutter app signs in with the Firebase Auth SDK (email/password),
- * then sends the resulting **Firebase ID token** here as `idToken`.
- * This endpoint verifies it, syncs the Firestore profile, and returns a
- * backend session JWT for calling the rest of the API.
+ * Verifies email/password server-side (Admin SDK / Identity Toolkit) and
+ * returns an API session. The app never calls Firebase Auth for passwords.
  */
 authRouter.post(
   '/login',
   asyncHandler(async (req, res) => {
-    const idToken = (req.body as { idToken?: unknown }).idToken;
-    if (typeof idToken !== 'string' || idToken.length < 20) {
-      throw new ApiError(
-        400,
-        'id_token_required',
-        'Send the Firebase ID token from the app as `idToken`',
-      );
-    }
+    const input = LoginSchema.parse(req.body);
+    const session = await loginWithPassword(input.email, input.password);
+    res.json({ ok: true, data: session });
+  }),
+);
 
-    let decoded;
-    try {
-      decoded = await firebaseAuth().verifyIdToken(idToken, true);
-    } catch (err) {
-      throw mapFirebaseAuthError(err);
-    }
-
-    const profile = await ensureUserProfile({
-      uid: decoded.uid,
-      email: decoded.email,
-      displayName: typeof decoded.name === 'string' ? decoded.name : undefined,
-      photoUrl: typeof decoded.picture === 'string' ? decoded.picture : undefined,
-      provider: decoded.firebase?.sign_in_provider,
-    });
-
-    res.json(sessionResponse(profile));
+/**
+ * POST /api/auth/forgot-password
+ *
+ * Triggers a password-reset email through the Admin SDK. The response is the
+ * same whether or not the account exists (no user enumeration).
+ */
+authRouter.post(
+  '/forgot-password',
+  asyncHandler(async (req, res) => {
+    const input = ForgotPasswordSchema.parse(req.body);
+    const result = await requestPasswordReset(input.email);
+    res.json({ ok: true, data: { sent: result.sent } });
   }),
 );
 
@@ -197,14 +139,38 @@ authRouter.post(
       provider: decoded.firebase?.sign_in_provider,
     });
 
-    res.json(sessionResponse(profile));
+    res.json({ ok: true, data: await issueSession(profile) });
   }),
 );
 
-/** POST /api/auth/logout — the app drops its session token; endpoint exists for symmetry. */
+/**
+ * POST /api/auth/incomplete — records an authenticated account awaiting profile setup.
+ * Kept on the auth router so the recovery flow stays with account lifecycle.
+ */
+authRouter.post(
+  '/incomplete',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const email = req.session!.email?.trim().toLowerCase();
+    if (!email) {
+      throw new ApiError(400, 'email_required', 'A verified account email is required');
+    }
+    const profile = await ensureIncompleteProfile(req.session!.sub, email);
+    res.status(201).json({ ok: true, data: { user: profile } });
+  }),
+);
+
+/**
+ * POST /api/auth/logout
+ *
+ * Revokes the caller's API session server-side (deletes its `sessions/{jti}`
+ * record), so the token is rejected immediately even before it expires.
+ */
 authRouter.post(
   '/logout',
-  asyncHandler(async (_req, res) => {
+  requireSession,
+  asyncHandler(async (req, res) => {
+    if (req.session?.jti) await revokeSession(req.session.jti);
     res.json({ ok: true, data: { loggedOut: true } });
   }),
 );

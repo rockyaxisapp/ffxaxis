@@ -1,0 +1,438 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import {
+  callAction,
+  getCallToken,
+} from '../services/chatService';
+import {
+  joinCall,
+  requestCallPermissions,
+  type CallProviderHandle,
+} from '../services/callProvider';
+import { colors, radius, spacing, typography } from '../theme/tokens';
+import type { MainStackParamList } from '../navigation/types';
+
+type Nav = NativeStackNavigationProp<MainStackParamList, 'Call'>;
+type Route = RouteProp<MainStackParamList, 'Call'>;
+
+type Phase = 'ringing' | 'connecting' | 'active' | 'ended' | 'failed';
+
+function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+  const s = (seconds % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+export default function CallScreen() {
+  const navigation = useNavigation<Nav>();
+  const route = useRoute<Route>();
+  const {
+    callId,
+    kind,
+    isGroup,
+    role,
+    token: initialToken,
+    url: initialUrl,
+    peerName,
+  } = route.params;
+
+  const [phase, setPhase] = useState<Phase>(role === 'callee' ? 'ringing' : 'connecting');
+  const [seconds, setSeconds] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [cameraOn, setCameraOn] = useState(kind === 'video');
+  const [speakerOn, setSpeakerOn] = useState(kind === 'video');
+  const [sharing, setSharing] = useState(false);
+  const [participants, setParticipants] = useState(1);
+  const [quality, setQuality] = useState<'excellent' | 'good' | 'poor' | 'unknown'>('unknown');
+  const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const handleRef = useRef<CallProviderHandle | null>(null);
+  const mountedRef = useRef(true);
+
+  const cleanup = useCallback(async () => {
+    const handle = handleRef.current;
+    handleRef.current = null;
+    if (handle) {
+      await handle.disconnect().catch(() => undefined);
+    }
+  }, []);
+
+  const leave = useCallback(
+    async (action: 'reject' | 'end') => {
+      await callAction(callId, action).catch(() => undefined);
+      await cleanup();
+      navigation.goBack();
+    },
+    [callId, cleanup, navigation],
+  );
+
+  /** Joins the LiveKit room once we have a token + permissions. */
+  const join = useCallback(
+    async (url: string, token: string) => {
+      setPhase('connecting');
+      setStatusMessage(null);
+      const allowed = await requestCallPermissions(kind);
+      if (!allowed) {
+        setPhase('failed');
+        setStatusMessage('Microphone/camera permission is required for calls.');
+        return;
+      }
+      try {
+        const handle = await joinCall(
+          { url, token, kind, startCameraOn: kind === 'video' },
+          {
+            onParticipants: (count) => {
+              if (mountedRef.current) setParticipants(count);
+            },
+            onActiveSpeaker: (identity) => {
+              if (mountedRef.current) setActiveSpeaker(identity);
+            },
+            onConnectionQuality: (q) => {
+              if (mountedRef.current) setQuality(q);
+            },
+            onDisconnected: () => {
+              if (mountedRef.current) {
+                setPhase('ended');
+                navigation.goBack();
+              }
+            },
+          },
+        );
+        if (!mountedRef.current) {
+          await handle.disconnect().catch(() => undefined);
+          return;
+        }
+        handleRef.current = handle;
+        setPhase('active');
+        if (speakerOn) await handle.setSpeakerEnabled(true).catch(() => undefined);
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setPhase('failed');
+        setStatusMessage(err instanceof Error ? err.message : 'Could not join the call.');
+      }
+    },
+    [kind, navigation, speakerOn],
+  );
+
+  // Caller: join immediately with the token from /api/calls.
+  useEffect(() => {
+    mountedRef.current = true;
+    const run = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (!mountedRef.current) return;
+      if (role === 'caller' && initialToken && initialUrl) {
+        await join(initialUrl, initialToken);
+      }
+    };
+    void run();
+    return () => {
+      mountedRef.current = false;
+      void cleanup();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Duration timer.
+  useEffect(() => {
+    if (phase !== 'active') return;
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [phase]);
+
+  // Callee: accept → fetch token → join.
+  const accept = async () => {
+    setPhase('connecting');
+    try {
+      await callAction(callId, 'accept');
+      const result = await getCallToken(callId);
+      await join(result.token.url, result.token.token);
+    } catch (err) {
+      setPhase('failed');
+      setStatusMessage(err instanceof Error ? err.message : 'Could not accept the call.');
+    }
+  };
+
+  const toggleMute = async () => {
+    const next = !muted;
+    setMuted(next);
+    await handleRef.current?.setMicrophoneEnabled(!next).catch(() => undefined);
+  };
+  const toggleCamera = async () => {
+    const next = !cameraOn;
+    setCameraOn(next);
+    await handleRef.current?.setCameraEnabled(next).catch(() => undefined);
+  };
+  const toggleSpeaker = async () => {
+    const next = !speakerOn;
+    setSpeakerOn(next);
+    await handleRef.current?.setSpeakerEnabled(next).catch(() => undefined);
+  };
+  const switchCamera = async () => {
+    await handleRef.current?.switchCamera().catch(() => undefined);
+  };
+  const toggleShare = async () => {
+    if (sharing) {
+      await handleRef.current?.stopScreenShare().catch(() => undefined);
+      setSharing(false);
+    } else {
+      try {
+        await handleRef.current?.startScreenShare();
+        setSharing(true);
+      } catch {
+        Alert.alert('Screen sharing', 'Screen sharing could not be started on this device.');
+      }
+    }
+  };
+
+  if (phase === 'ringing' && role === 'callee') {
+    return (
+      <SafeAreaView style={styles.root}>
+        <View style={styles.center}>
+          <View style={styles.ringingAvatar}>
+            <Ionicons name={kind === 'video' ? 'videocam' : 'call'} size={44} color={colors.white} />
+          </View>
+          <Text style={styles.peerName}>{peerName ?? 'FFx Axis user'}</Text>
+          <Text style={styles.ringingText}>
+            Incoming {kind === 'video' ? 'video' : 'voice'} call {isGroup ? '· group' : ''}
+          </Text>
+          <View style={styles.ringingActions}>
+            <Pressable onPress={() => void leave('reject')} style={[styles.circleBtn, styles.declineBtn]}>
+              <Ionicons name="close" size={30} color={colors.white} />
+            </Pressable>
+            <Pressable onPress={() => void accept()} style={[styles.circleBtn, styles.acceptBtn]}>
+              <Ionicons name={kind === 'video' ? 'videocam' : 'call'} size={28} color={colors.white} />
+            </Pressable>
+          </View>
+          <Text style={styles.hint}>Mic and camera permissions will be requested when you accept.</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.root}>
+      <View style={styles.callTop}>
+        <Text style={styles.peerName}>{peerName ?? 'Call'}</Text>
+        <Text style={styles.callStatus}>
+          {phase === 'active'
+            ? formatDuration(seconds)
+            : phase === 'connecting'
+              ? 'Connecting…'
+              : phase === 'ended'
+                ? 'Call ended'
+                : phase === 'failed'
+                  ? 'Call failed'
+                  : ''}
+        </Text>
+        {phase === 'active' ? (
+          <View style={styles.metaRow}>
+            <View style={[styles.qualityDot, { backgroundColor: qualityColor(quality) }]} />
+            <Text style={styles.metaText}>
+              {isGroup ? `${participants} participants` : participants > 1 ? 'Connected' : 'Connecting'}{' '}
+              · {kind === 'video' ? 'Video' : 'Voice'}
+            </Text>
+          </View>
+        ) : null}
+        {activeSpeaker && isGroup ? <Text style={styles.metaText}>Speaking: {activeSpeaker}</Text> : null}
+      </View>
+
+      <View style={styles.videoArea}>
+        {phase === 'connecting' ? <ActivityIndicator color={colors.primaryBright} size="large" /> : null}
+        {phase === 'failed' ? (
+          <>
+            <Ionicons name="alert-circle-outline" size={46} color={colors.danger} />
+            <Text style={styles.statusMessage}>{statusMessage ?? 'Could not start the call.'}</Text>
+          </>
+        ) : null}
+        {phase === 'active' ? (
+          <>
+            <Ionicons
+              name={kind === 'video' ? 'videocam-outline' : 'call-outline'}
+              size={54}
+              color={colors.primaryBright}
+            />
+            <Text style={styles.videoHint}>
+              {kind === 'video'
+                ? cameraOn
+                  ? 'Camera is on'
+                  : 'Camera is off'
+                : 'Voice call in progress'}
+            </Text>
+            {sharing ? (
+              <View style={styles.shareIndicator}>
+                <Ionicons name="desktop-outline" size={16} color={colors.success} />
+                <Text style={styles.shareText}>Screen sharing active</Text>
+              </View>
+            ) : null}
+            {kind === 'video' && cameraOn ? (
+              <View style={styles.localPreview}>
+                <Ionicons name="person" size={26} color={colors.white} />
+              </View>
+            ) : null}
+          </>
+        ) : null}
+      </View>
+
+      <View style={styles.controls}>
+        {phase === 'active' ? (
+          <>
+            <ControlButton
+              icon={muted ? 'mic-off' : 'mic'}
+              label={muted ? 'Unmute' : 'Mute'}
+              active={muted}
+              onPress={() => void toggleMute()}
+            />
+            {kind === 'video' ? (
+              <ControlButton
+                icon={cameraOn ? 'videocam' : 'videocam-off'}
+                label={cameraOn ? 'Camera' : 'Cam off'}
+                active={!cameraOn}
+                onPress={() => void toggleCamera()}
+              />
+            ) : null}
+            <ControlButton
+              icon={speakerOn ? 'volume-high' : 'volume-mute'}
+              label="Speaker"
+              active={!speakerOn}
+              onPress={() => void toggleSpeaker()}
+            />
+            {kind === 'video' ? (
+              <ControlButton icon="camera-reverse-outline" label="Flip" onPress={() => void switchCamera()} />
+            ) : null}
+            <ControlButton
+              icon={sharing ? 'desktop' : 'desktop-outline'}
+              label={sharing ? 'Stop share' : 'Share'}
+              active={sharing}
+              onPress={() => void toggleShare()}
+            />
+          </>
+        ) : null}
+        <Pressable
+          onPress={() => void leave('end')}
+          style={[styles.circleBtn, styles.declineBtn, { marginLeft: spacing.sm }]}
+          accessibilityLabel="End call"
+        >
+          <Ionicons name="call" size={28} color={colors.white} style={{ transform: [{ rotate: '135deg' }] }} />
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function qualityColor(quality: string): string {
+  if (quality === 'excellent') return colors.success;
+  if (quality === 'good') return colors.primaryBright;
+  if (quality === 'poor') return colors.danger;
+  return colors.textFaint;
+}
+
+function ControlButton({
+  icon,
+  label,
+  active,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  active?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={styles.control} accessibilityLabel={label}>
+      <View style={[styles.controlCircle, active && styles.controlCircleActive]}>
+        <Ionicons name={icon} size={22} color={active ? colors.white : colors.text} />
+      </View>
+      <Text style={styles.controlLabel}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#03060E' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl },
+  ringingAvatar: {
+    width: 110,
+    height: 110,
+    borderRadius: 55,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  peerName: { color: colors.text, fontSize: typography.title.fontSize, fontWeight: '800', textAlign: 'center' },
+  ringingText: { color: colors.textMuted, fontSize: typography.body.fontSize },
+  ringingActions: { flexDirection: 'row', gap: spacing.xxl, marginTop: spacing.xl },
+  hint: { color: colors.textFaint, fontSize: typography.tiny.fontSize, textAlign: 'center', marginTop: spacing.lg },
+  callTop: { alignItems: 'center', paddingTop: spacing.xl, gap: 4 },
+  callStatus: { color: colors.primaryBright, fontSize: typography.body.fontSize, fontWeight: '700' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  qualityDot: { width: 8, height: 8, borderRadius: 4 },
+  metaText: { color: colors.textMuted, fontSize: typography.tiny.fontSize },
+  videoArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, position: 'relative' },
+  statusMessage: { color: colors.danger, fontSize: typography.small.fontSize, textAlign: 'center', paddingHorizontal: spacing.xl },
+  videoHint: { color: colors.textMuted, fontSize: typography.small.fontSize },
+  shareIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(47, 224, 140, 0.14)',
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+  },
+  shareText: { color: colors.success, fontSize: typography.tiny.fontSize, fontWeight: '700' },
+  localPreview: {
+    position: 'absolute',
+    top: spacing.md,
+    right: spacing.md,
+    width: 90,
+    height: 120,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+  },
+  controls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xl,
+    paddingTop: spacing.md,
+  },
+  control: { alignItems: 'center', gap: 5, width: 64 },
+  controlCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  controlCircleActive: { backgroundColor: colors.primary },
+  controlLabel: { color: colors.textMuted, fontSize: 10, fontWeight: '600', textAlign: 'center' },
+  circleBtn: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  declineBtn: { backgroundColor: colors.danger },
+  acceptBtn: { backgroundColor: colors.success },
+});

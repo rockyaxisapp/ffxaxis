@@ -125,7 +125,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     zIndex: 10,
     width: 36,
-    height: 36,  
+    height: 36,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: 'rgba(153, 104, 255, 0.48)',

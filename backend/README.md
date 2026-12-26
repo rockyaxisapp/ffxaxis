@@ -23,22 +23,125 @@ Service-account credentials and `JWT_SECRET` must remain server-side.
 | Method | Path | Access | Description |
 |---|---|---|---|
 | GET | `/api/health` | Public | Health check |
-| POST | `/api/auth/session` | Firebase ID token | Exchange identity token for API session |
+| POST | `/api/auth/register` | Public, rate limited | Create Auth user + profile atomically, issue session |
+| POST | `/api/auth/login` | Public, rate limited | Verify credentials server-side, issue session |
+| POST | `/api/auth/forgot-password` | Public, rate limited | Send reset email (same response for unknown emails) |
+| POST | `/api/auth/session` | Firebase ID token | Exchange identity token (Google) for API session |
+| POST | `/api/auth/incomplete` | Session | Create an incomplete profile for recovery |
+| POST | `/api/auth/logout` | Session | Revoke the caller's session server-side |
 | GET | `/api/usernames/:username/availability` | Public, rate limited | Registration username pre-check |
 | GET | `/api/me` | Session | Read the caller's profile |
 | POST | `/api/me/register` | Session | Create profile and reserve username atomically |
-| POST | `/api/me/incomplete` | Session | Create an incomplete profile for recovery |
 | POST | `/api/me/google-profile` | Google session | Create a profile and generate a unique username |
 | PATCH | `/api/me` | Session | Update allow-listed profile fields |
 | POST | `/api/me/device-token` | Session | Add a push token to the caller's profile |
+
+### Sensi module (`/api/sensi`, `/api/admin`)
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/api/sensi/catalog` | Session | RAM categories, published presets, settings, store products |
+| POST | `/api/sensi/recommendation` | Session | Device recommendation (DPI + sensitivity) for reported device info |
+| GET | `/api/sensi/products[/:id]` | Session | Published store products / detail |
+| GET/POST/PATCH/DELETE | `/api/admin/ram-categories[/:ramCategory]` | Admin | Manage RAM categories + DPI |
+| GET/POST/PATCH/DELETE | `/api/admin/presets[/:id]` | Admin | Manage sensitivity presets |
+| POST | `/api/admin/presets/generate` | Admin | Generate randomized draft preset (saved once) |
+| POST | `/api/admin/presets/:id/publish\|unpublish` | Admin | Publish / unpublish |
+| GET/PUT/DELETE | `/api/admin/device-overrides[/:deviceKey]` | Admin | Device-specific overrides |
+| GET/POST/PATCH/DELETE | `/api/admin/products[/:id]` | Admin | Manage store products |
+| POST | `/api/admin/uploads/image` | Admin | Upload image to Cloudinary |
+| GET/PATCH | `/api/admin/settings` | Admin | App settings (sensitivity range, announcement) |
+| GET | `/api/admin/overview`, `/api/admin/activity` | Admin | Dashboard stats + audit log |
+
+### Community / Notice module (`/api/community`, `/api/admin/community`)
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/api/community/announcements` | Session | Published notices (category, search, paging; includes categories + settings) |
+| GET | `/api/community/announcements/:id` | Session | Notice detail + my reaction + first comments page |
+| POST/PATCH/DELETE | `/api/community/announcements[/:id]` | Admin or approved creator | Publish / edit / delete notices (normal users 403) |
+| GET | `/api/community/categories` | Session | Active categories |
+| GET | `/api/community/creators[/:id]` | Session | Approved creator profiles / profile + their notices |
+| POST | `/api/community/creators/apply` | Session | Apply for a creator profile (admin approval required) |
+| GET/POST | `/api/community/announcements/:id/comments` | Session | List (paged) / add comments |
+| GET | `/api/community/comments/:id/replies` | Session | Replies for a comment |
+| PATCH/DELETE | `/api/community/comments/:id` | Owner (or admin) | Edit / delete own comment |
+| POST | `/api/community/comments/:id/like` | Session | Toggle comment like (one per user) |
+| POST | `/api/community/comments/:id/report` | Session | Report a comment (one per user) |
+| POST | `/api/community/announcements/:id/reaction` | Session | Set / change / remove my reaction (one per user) |
+| GET/PATCH | `/api/community/notification-preferences` | Session | Read / update notification preferences |
+| POST/DELETE | `/api/community/device-token` | Session | Register / remove FCM device token |
+| GET | `/api/admin/community/overview` | Admin | Community analytics |
+| GET/POST/PATCH/DELETE | `/api/admin/community/announcements[/:id]` | Admin | Announcement management (draft, schedule, publish, pin, feature) |
+| GET/POST/PATCH/DELETE | `/api/admin/community/categories[/:id]` | Admin | Category management |
+| GET | `/api/admin/community/comments`, `/reports` | Admin | Moderation lists |
+| POST | `/api/admin/community/comments/:id/hide` | Admin | Hide / restore a comment |
+| DELETE | `/api/admin/community/comments/:id` | Admin | Delete a comment + replies |
+| POST | `/api/admin/community/reports/:id/resolve` | Admin | Resolve / dismiss a report |
+| POST | `/api/admin/community/users/:uid/comment-restriction` | Admin | Block / temporary / permanent restriction |
+| GET/POST/PATCH/DELETE | `/api/admin/community/creators[...]` | Admin | Creator management (approve, reject, verify, revoke, publishing) |
+| GET/PATCH | `/api/admin/community/settings` | Admin | Global comments/reactions/notifications toggles + allowed reaction types |
+| GET | `/api/admin/community/reactions` | Admin | Reaction statistics per announcement |
+| GET/POST/DELETE | `/api/admin/community/notifications[...]` | Admin | Send / list / delete notifications, templates |
+| POST | `/api/admin/community/notifications/deliver-due` | Admin | Deliver due scheduled notifications |
+| GET | `/api/admin/community/activity` | Admin | Moderation audit log |
+
+Community data lives in `communityMessages`, `communityCategories`, `comments`,
+`commentLikes`, `reactions`, `commentReports`, `creators`, `communityNotifications`,
+`communityNotificationTemplates`, `notificationPreferences`, `communityModeration`,
+`communitySettings` and `adminActivityLogs`. Firestore client rules deny all
+reads and writes; every mutation is authorised on the backend.
+
+### Chats & calls module (`/api/chats`, `/api/calls`, `/api/admin/chats`, `ws://…/ws/chat`)
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/api/chats/conversations` | Session | Conversation list (pinned, global pins, featured, recent) + presence |
+| POST | `/api/chats/conversations/private` | Session | Get or create a private conversation (block/privacy checked) |
+| POST | `/api/chats/conversations/group` | Session | Create a group conversation |
+| GET | `/api/chats/groups/official` | Session | Official groups (globally pinned / featured) |
+| GET | `/api/chats/users/search?q=` | Session | Search players to message |
+| GET/POST | `/api/chats/conversations/:id/messages` | Member | Cursor-paginated history / send message |
+| PATCH/DELETE | `/api/chats/conversations/:id/messages/:mid` | Owner | Edit (60 min) / delete for me or everyone (30 min) |
+| POST | `…/messages/:mid/reaction`, `/forward` | Member | React (one per user) / forward |
+| POST | `/api/chats/conversations/:id/read` | Member | Mark read + read receipt |
+| PATCH | `…/conversations/:id/pin`, `/mute` | Member | Personal pin / mute |
+| GET/PATCH | `/api/chats/conversations/:id/group` | Member | Group info + members / edit (permission-checked) |
+| POST/DELETE | `…/group/members[/:uid]` | Group admin | Add / remove members |
+| POST | `…/group/members/:uid/role`, `/transfer-ownership` | Owner | Admin role / ownership transfer |
+| POST/DELETE | `…/group/join`, `/leave`, `DELETE …/group` | Member/Owner | Join, leave, delete group |
+| GET/PATCH | `/api/chats/privacy` | Session | Privacy: online, last seen, read receipts, who can message/call |
+| GET/POST/DELETE | `/api/chats/blocks[/:uid]` | Session | Block / unblock |
+| POST/GET | `/api/chats/reports` | Session | Report user/message/group; list my reports |
+| GET/PATCH | `/api/chats/notification-preferences` | Session | Chat notification prefs |
+| POST | `/api/calls`, `/api/calls/:id/token`, `/api/calls/:id/action` | Participant | Start call / LiveKit token / accept-reject-end |
+| GET | `/api/calls` | Session | Call history |
+| GET | `/api/admin/chats/overview`, `/reports`, `/settings`, `/activity` | Admin | Stats, reports, limits, audit |
+| PATCH | `/api/admin/chats/reports/:id` | Admin | Resolve / dismiss / reopen a report |
+| POST | `/api/admin/chats/users/:uid/restriction` | Admin | Suspend / restrict messaging |
+| GET/POST/PATCH | `/api/admin/chats/groups[/:id]` | Admin | Official group management |
+| POST | `/api/admin/chats/groups/:id/members[/all-users]` | Admin | Add selected / all eligible users (batched) |
+| POST | `/api/admin/chats/groups/broadcast` | Admin | Official group announcement (deduplicated, schedulable) |
+
+Real-time gateway: `ws://<host>/ws/chat?token=<session JWT>` (rooms, typing,
+presence, read receipts, calls). Calls use **LiveKit** (SFU + TURN); the backend
+issues short-lived tokens (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`)
+and the mobile app never sees the secret. Chat data lives in `conversations`,
+`messages`, `conversationMembers`, `groups`, `callSessions`, `userPresence`,
+`userPrivacySettings`, `blockedUsers`, `userReports`, `chatNotifications`,
+`notificationPreferences`, `chatSettings` and `chatModeration`.
+
+**Privacy rule**: admins cannot browse private conversations. Moderation sees
+only the snapshot of a reported message, and every moderation action is written
+to `adminActivityLogs`.
 
 The request body never selects a user ID. Profile routes always use the
 authenticated session subject. Username uniqueness is enforced transactionally
 on the server; the public availability endpoint is only a UI pre-check.
 
-The older `/api/auth/register`, `/api/auth/login`, and `/api/auth/refresh`
-endpoints remain for compatibility. The React Native app uses `/api/auth/session`
-and the profile routes above.
+Sessions are JWTs with a `jti` claim backed by a `sessions/{jti}` Firestore
+record; `requireSession` rejects tokens whose record is missing or expired, so
+logout revokes access immediately.
 
 ## Local development
 

@@ -7,34 +7,48 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { User } from 'firebase/auth';
 
 import {
   GoogleSignInCancelledError,
-  createAuthAccount,
-  getCurrentAuthUser,
+  exchangeFirebaseSession,
+  registerWithEmail,
   sendPasswordResetEmail,
   signInWithEmail,
   signInWithGoogleAuth,
   signOutAuth,
-  subscribeToAuthState,
 } from '../services/authService';
 import {
   createGoogleUserProfile,
   createIncompleteProfile,
   createUserProfile,
-  getUserProfile,
+  getUserProfile as fetchUserProfile,
   UsernameTakenError,
 } from '../services/userService';
-import { clearBackendSession } from '../services/apiClient';
+import {
+  ApiClientError,
+  clearBackendSession,
+  getSessionUser,
+  restoreBackendSession,
+  updateStoredUser,
+} from '../services/apiClient';
 import { friendlyAuthError } from '../utils/errors';
+import { configureNotificationHandler, registerForPushNotifications } from '../services/pushNotifications';
+import { registerChatPushToken } from '../services/chatService';
+import { chatRealtime } from '../services/chatRealtime';
 import type { LoginInput, RegisterInput } from '../types/auth';
 import type { UserProfile } from '../types/user';
 
+/**
+ * Auth state is driven by the backend session (issued by the API and stored
+ * in secure storage). Email/password login, registration and password reset
+ * all run server-side through the Admin SDK; the app never handles Firebase
+ * client auth state for those flows.
+ */
+
 export interface AuthContextValue {
-  /** Firebase Auth user, or null when signed out. */
-  user: User | null;
-  /** Backend profile for [user], or null while loading / if missing. */
+  /** True when a backend session exists and its profile is loaded. */
+  isAuthenticated: boolean;
+  /** Backend profile for the signed-in user, or null. */
   profile: UserProfile | null;
   /** True during the initial session restoration (splash screen). */
   isRestoring: boolean;
@@ -88,7 +102,6 @@ interface ProfileState {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
   const [profileState, setProfileState] = useState<ProfileState | null>(null);
   const [isRestoring, setIsRestoring] = useState(true);
   const [isGoogleRegistrationPending, setIsGoogleRegistrationPending] = useState(false);
@@ -96,53 +109,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isGoogleSignInPending, setIsGoogleSignInPending] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
 
-  // Restore Firebase Auth, then use the backend for all profile data.
+  const profile = profileState?.profile ?? null;
+  const sessionUid = profileState?.uid ?? null;
+  const isAuthenticated = profileState !== null;
+  const isProfileLoading = false;
+
+  // Register for community push notifications once a session exists.
   useEffect(() => {
-    const unsubscribe = subscribeToAuthState((nextUser) => {
-      setUser(nextUser);
-      setProfileError(null);
-      if (!nextUser) {
-        clearBackendSession();
-        setProfileState(null);
-      }
-      setIsRestoring(false);
+    if (!sessionUid) return;
+    configureNotificationHandler();
+    void registerForPushNotifications().then((token) => {
+      if (token) void registerChatPushToken(token).catch(() => undefined);
     });
-    return unsubscribe;
-  }, []);
+    // Keep the real-time chat socket connected so incoming calls/messages reach
+    // the app even when the Chats tab is not focused.
+    chatRealtime.connect();
+    return () => {
+      chatRealtime.disconnect();
+    };
+  }, [sessionUid]);
 
-  // Load the authenticated profile whenever the Firebase user changes.
+  // Restore the persisted backend session once on launch, then verify the
+  // profile against the backend (so revoked/expired tokens are caught).
   useEffect(() => {
-    if (!user) return;
     let cancelled = false;
-    const uid = user.uid;
+    (async () => {
+      await restoreBackendSession();
+      const stored = getSessionUser();
+      if (cancelled) return;
 
-    getUserProfile()
-      .then((next) => {
-        if (!cancelled) {
-          setProfileState({ uid, profile: next });
-          setProfileError(null);
-        }
-      })
-      .catch((err) => {
-        console.warn('[auth] failed to load profile:', err?.code ?? err);
-        if (!cancelled) {
-          setProfileState({ uid, profile: null });
-          setProfileError(friendlyAuthError(err));
-        }
-      });
-
+      if (stored) {
+        setProfileState({ uid: stored.uid, profile: stored });
+        setIsRestoring(false);
+        void fetchUserProfile()
+          .then((next) => {
+            if (cancelled) return;
+            if (next) {
+              setProfileState({ uid: next.uid, profile: next });
+              setProfileError(null);
+            }
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            // A rejected session means the stored token is no longer valid.
+            if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+              void clearBackendSession();
+              setProfileState(null);
+              return;
+            }
+            setProfileError(friendlyAuthError(err));
+          });
+      } else {
+        setIsRestoring(false);
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, [user]);
-
-  // Derived values — no synchronous setState inside effects.
-  const profile = user && profileState && profileState.uid === user.uid ? profileState.profile : null;
-  const isProfileLoading = user !== null && (!profileState || profileState.uid !== user.uid);
+  }, []);
 
   const signIn = useCallback(async (input: LoginInput) => {
     try {
-      await signInWithEmail(input);
+      const next = await signInWithEmail(input);
+      setProfileState({ uid: next.uid, profile: next });
+      setProfileError(null);
     } catch (err) {
       throw new Error(friendlyAuthError(err));
     }
@@ -156,15 +186,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setIsGoogleSignInPending(true);
     try {
-      const { user: googleUser, isNewUser } = await signInWithGoogleAuth();
+      const { isNewUser } = await signInWithGoogleAuth();
+      const session = await exchangeFirebaseSession();
 
-      const existing = await getUserProfile();
-      if (isNewUser || !existing) {
+      let current = session.user;
+      if (isNewUser || !current.profileCompleted) {
         const created = await createGoogleUserProfile();
-        setProfileState({ uid: googleUser.uid, profile: created });
-      } else {
-        setProfileState({ uid: googleUser.uid, profile: existing });
+        current = created;
+        await updateStoredUser(created);
       }
+      setProfileState({ uid: current.uid, profile: current });
+      setProfileError(null);
       return true;
     } catch (err) {
       if (err instanceof GoogleSignInCancelledError) return false;
@@ -183,11 +215,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsGoogleRegistrationPending(true);
     try {
       const { user: googleUser } = await signInWithGoogleAuth();
+      const session = await exchangeFirebaseSession();
       return {
-        uid: googleUser.uid,
-        displayName: googleUser.displayName ?? '',
-        email: googleUser.email ?? '',
-        photoUrl: googleUser.photoURL ?? '',
+        uid: session.user.uid,
+        displayName: googleUser.displayName ?? session.user.realName ?? '',
+        email: googleUser.email ?? session.user.email ?? '',
+        photoUrl: googleUser.photoURL ?? session.user.profileImageUrl ?? '',
       };
     } catch (err) {
       setIsGoogleRegistrationPending(false);
@@ -198,15 +231,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** Creates the backend profile for a Google account that just completed the form. */
   const completeGoogleRegistration = useCallback(async (input: RegisterInput) => {
-    const authUser = getCurrentAuthUser();
-    if (!authUser) {
+    if (!getSessionUser()) {
       setIsGoogleRegistrationPending(false);
       throw new Error('Google session expired. Please sign in again.');
     }
 
     try {
       const created = await createUserProfile(input);
-      setProfileState({ uid: authUser.uid, profile: created });
+      await updateStoredUser(created);
+      setProfileState({ uid: created.uid, profile: created });
       setProfileError(null);
       setIsGoogleRegistrationPending(false);
     } catch (err) {
@@ -218,51 +251,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /**
-   * Registers a Firebase Auth user, then asks the backend to create the
-   * profile and reserve its username atomically.
+   * Registers an email account: the backend creates the Firebase Auth user
+   * and the Firestore profile together (rolling the user back on failure).
    */
   const register = useCallback(async (input: RegisterInput) => {
     setIsRegistrationPending(true);
     try {
-      let authUser: User;
-      try {
-        authUser = await createAuthAccount(input);
-      } catch (err) {
-        throw new Error(friendlyAuthError(err));
-      }
-
-      try {
-        const created = await createUserProfile(input);
-        setProfileState({ uid: authUser.uid, profile: created });
-        setProfileError(null);
-      } catch (err) {
-        if (err instanceof UsernameTakenError) {
-          await signOutAuth().catch(() => undefined);
-          throw new Error('That username is already taken. Please choose another.');
-        }
-        // Leave an explicit incomplete profile so the account is not orphaned.
-        try {
-          const incomplete = await createIncompleteProfile();
-          setProfileState({ uid: authUser.uid, profile: incomplete });
-        } catch {
-          await signOutAuth().catch(() => undefined);
-        }
-        throw new Error(friendlyAuthError(err));
-      }
+      const created = await registerWithEmail(input);
+      setProfileState({ uid: created.uid, profile: created });
+      setProfileError(null);
     } finally {
       setIsRegistrationPending(false);
     }
   }, []);
 
   const continueIncompleteRegistration = useCallback(async () => {
-    if (!user) throw new Error('Not signed in');
     const incomplete = await createIncompleteProfile();
-    setProfileState({ uid: user.uid, profile: incomplete });
+    await updateStoredUser(incomplete);
+    setProfileState({ uid: incomplete.uid, profile: incomplete });
     return incomplete;
-  }, [user]);
+  }, []);
 
   const signOut = useCallback(async () => {
     await signOutAuth();
+    setProfileState(null);
+    setProfileError(null);
+    setIsGoogleRegistrationPending(false);
   }, []);
 
   const requestPasswordReset = useCallback(async (email: string) => {
@@ -274,23 +288,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (!user) return;
+    if (!sessionUid) return;
     setProfileError(null);
     try {
-      const next = await getUserProfile();
-      setProfileState({ uid: user.uid, profile: next });
+      const next = await fetchUserProfile();
+      if (next) {
+        await updateStoredUser(next);
+        setProfileState({ uid: next.uid, profile: next });
+      }
     } catch (err) {
-      setProfileState({ uid: user.uid, profile: null });
       setProfileError(friendlyAuthError(err));
     }
-  }, [user]);
+  }, [sessionUid]);
 
-  const needsProfile =
-    Boolean(user) && !isProfileLoading && !profileError && !profile?.profileCompleted;
+  const needsProfile = isAuthenticated && !profileError && !profile?.profileCompleted;
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      user,
+      isAuthenticated,
       profile,
       isRestoring,
       isProfileLoading,
@@ -310,7 +325,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshProfile,
     }),
     [
-      user,
+      isAuthenticated,
       profile,
       isRestoring,
       isProfileLoading,

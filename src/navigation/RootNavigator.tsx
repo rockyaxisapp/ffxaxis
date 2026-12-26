@@ -15,18 +15,83 @@ import ProfileSetupScreen from '../screens/ProfileSetupScreen';
 import ProfileLoadErrorScreen from '../screens/ProfileLoadErrorScreen';
 import { AuthStack } from './AuthStack';
 import { MainTabs } from './MainTabs';
+import ProductDetailScreen from '../screens/ProductDetailScreen';
+import AnnouncementDetailScreen from '../screens/AnnouncementDetailScreen';
+import CreatorProfileScreen from '../screens/CreatorProfileScreen';
+import ConversationScreen from '../screens/ConversationScreen';
+import NewChatScreen from '../screens/NewChatScreen';
+import NewGroupScreen from '../screens/NewGroupScreen';
+import GroupInfoScreen from '../screens/GroupInfoScreen';
+import UserProfileScreen from '../screens/UserProfileScreen';
+import CallScreen from '../screens/CallScreen';
 import { navigationTheme } from './navigationTheme';
-import type { RootStackParamList } from './types';
+import type { MainStackParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const MainStack = createNativeStackNavigator<MainStackParamList>();
 const NAV_STATE_KEY = 'ffx.navigationState';
 const appBackground = require('../../assets/images/app-background.jpeg');
 
+/**
+ * Signed-in area: the five fixed tabs plus pushed detail screens
+ * (ProductDetail) that cover the tab bar when open.
+ */
 function MainApp() {
   return (
-    <ImageBackground source={appBackground} resizeMode="cover" style={styles.background}>
-      <MainTabs />
-    </ImageBackground>
+    <MainStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+      <MainStack.Screen name="MainTabs">
+        {() => (
+          <ImageBackground source={appBackground} resizeMode="cover" style={styles.background}>
+            <MainTabs />
+          </ImageBackground>
+        )}
+      </MainStack.Screen>
+      <MainStack.Screen
+        name="ProductDetail"
+        component={ProductDetailScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="AnnouncementDetail"
+        component={AnnouncementDetailScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="CreatorProfile"
+        component={CreatorProfileScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="Conversation"
+        component={ConversationScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="NewChat"
+        component={NewChatScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="NewGroup"
+        component={NewGroupScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="GroupInfo"
+        component={GroupInfoScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="UserProfile"
+        component={UserProfileScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="Call"
+        component={CallScreen}
+        options={{ headerShown: false, animation: 'fade', gestureEnabled: false, contentStyle: { backgroundColor: '#03060E' } }}
+      />
+    </MainStack.Navigator>
   );
 }
 
@@ -44,7 +109,7 @@ const styles = StyleSheet.create({
  */
 export function RootNavigator() {
   const {
-    user,
+    isAuthenticated,
     isRestoring,
     isProfileLoading,
     profileError,
@@ -93,7 +158,7 @@ export function RootNavigator() {
     : undefined;
 
   if (
-    !user ||
+    !isAuthenticated ||
     isGoogleRegistrationPending ||
     isRegistrationPending ||
     isGoogleSignInPending
@@ -170,11 +235,18 @@ export const linking: LinkingOptions<RootStackParamList> = {
       },
       Main: {
         screens: {
-          DeviceSpecs: 'device',
-          Store: 'store',
-          Community: 'community',
-          Chats: 'chats',
-          Advanced: 'advanced',
+          MainTabs: {
+            screens: {
+              DeviceSpecs: 'device',
+              Store: 'store',
+              Community: 'community',
+              Chats: 'chats',
+              Advanced: 'advanced',
+            },
+          },
+          ProductDetail: 'product/:productId',
+          AnnouncementDetail: 'notice/:announcementId',
+          CreatorProfile: 'creator/:creatorId',
         },
       },
     },

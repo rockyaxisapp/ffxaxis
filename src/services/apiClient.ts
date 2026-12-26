@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 
-import { getFirebaseAuth } from './firebase';
+import type { UserProfile } from '../types/user';
 
 interface ApiSuccess<T> {
   ok: true;
@@ -15,18 +16,16 @@ interface ApiFailure {
   };
 }
 
-interface BackendSession {
+export interface BackendSession {
   sessionToken: string;
   sessionExpiresInMs: number;
-  profile: unknown | null;
+  user: UserProfile;
 }
 
-interface CachedSession {
-  uid: string;
+interface StoredSession {
   token: string;
   expiresAt: number;
-  profile: unknown | null;
-  profileAvailable: boolean;
+  user: UserProfile;
 }
 
 export class ApiClientError extends Error {
@@ -40,8 +39,10 @@ export class ApiClientError extends Error {
   }
 }
 
-let cachedSession: CachedSession | null = null;
-let sessionRequest: { uid: string; promise: Promise<string> } | null = null;
+const SESSION_STORAGE_KEY = 'ffx.session.v1';
+
+let session: StoredSession | null = null;
+let restorePromise: Promise<void> | null = null;
 
 function getBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
@@ -76,7 +77,11 @@ async function readApiData<T>(response: Response): Promise<T> {
   try {
     payload = await response.json();
   } catch {
-    throw new ApiClientError('The backend returned an invalid response.', 'invalid_response', response.status);
+    throw new ApiClientError(
+      'The backend returned an invalid response.',
+      'invalid_response',
+      response.status,
+    );
   }
 
   if (typeof payload === 'object' && payload !== null && 'ok' in payload) {
@@ -98,90 +103,88 @@ async function readApiData<T>(response: Response): Promise<T> {
   );
 }
 
-async function createBackendSession(uid: string, forceFirebaseRefresh: boolean): Promise<string> {
-  const user = getFirebaseAuth().currentUser;
-  if (!user || user.uid !== uid) {
-    cachedSession = null;
-    throw new ApiClientError('Please sign in again to continue.', 'auth_required', 401);
-  }
-
-  const idToken = await user.getIdToken(forceFirebaseRefresh);
-  const response = await fetchResponse(`${getBaseUrl()}/api/auth/session`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idToken }),
-  });
-  const session = await readApiData<BackendSession>(response);
-
-  if (
-    typeof session.sessionToken !== 'string' ||
-    typeof session.sessionExpiresInMs !== 'number' ||
-    !Number.isFinite(session.sessionExpiresInMs) ||
-    session.sessionExpiresInMs <= 0 ||
-    !('profile' in session)
-  ) {
-    throw new ApiClientError('The backend returned an invalid session.', 'invalid_session', response.status);
-  }
-
-  cachedSession = {
-    uid,
-    token: session.sessionToken,
-    expiresAt: Date.now() + session.sessionExpiresInMs,
-    profile: session.profile,
-    profileAvailable: true,
-  };
-  return session.sessionToken;
-}
-
-async function getBackendSession(forceRefresh = false): Promise<string> {
-  const user = getFirebaseAuth().currentUser;
-  if (!user) {
-    cachedSession = null;
-    throw new ApiClientError('Please sign in to continue.', 'auth_required', 401);
-  }
-
-  if (
-    !forceRefresh &&
-    cachedSession?.uid === user.uid &&
-    cachedSession.expiresAt > Date.now() + 30_000
-  ) {
-    return cachedSession.token;
-  }
-
-  if (sessionRequest?.uid === user.uid) return sessionRequest.promise;
-
-  const promise = createBackendSession(user.uid, forceRefresh);
-  sessionRequest = { uid: user.uid, promise };
+/** Persists the backend session so the user stays signed in across launches. */
+async function persistSession(next: StoredSession | null): Promise<void> {
+  session = next;
   try {
-    return await promise;
-  } finally {
-    if (sessionRequest?.promise === promise) sessionRequest = null;
+    if (next) {
+      await SecureStore.setItemAsync(SESSION_STORAGE_KEY, JSON.stringify(next));
+    } else {
+      await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // Secure storage is unavailable (e.g. web); the in-memory session still works.
   }
 }
 
-export function clearBackendSession(): void {
-  cachedSession = null;
-  sessionRequest = null;
-}
-
-export async function takeSessionProfile<T>(): Promise<
-  { available: false } | { available: true; profile: T | null }
-> {
-  await getBackendSession();
-  const user = getFirebaseAuth().currentUser;
-  if (
-    !user ||
-    cachedSession?.uid !== user.uid ||
-    !cachedSession.profileAvailable
-  ) {
-    return { available: false };
+/** Restores a persisted session once per app launch. */
+export function restoreBackendSession(): Promise<void> {
+  if (!restorePromise) {
+    restorePromise = (async () => {
+      try {
+        const raw = await SecureStore.getItemAsync(SESSION_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<StoredSession>;
+        if (
+          typeof parsed.token === 'string' &&
+          typeof parsed.expiresAt === 'number' &&
+          parsed.expiresAt > Date.now() &&
+          parsed.user
+        ) {
+          session = parsed as StoredSession;
+        } else {
+          await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY).catch(() => undefined);
+        }
+      } catch {
+        // Corrupt or unavailable storage — treat as signed out.
+      }
+    })();
   }
-
-  const profile = cachedSession.profile as T | null;
-  cachedSession.profileAvailable = false;
-  return { available: true, profile };
+  return restorePromise;
 }
 
+/** Current in-memory session (after [restoreBackendSession] has run). */
+export function getStoredSession(): StoredSession | null {
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    void persistSession(null);
+    return null;
+  }
+  return session;
+}
+
+export function getSessionToken(): string | null {
+  return getStoredSession()?.token ?? null;
+}
+
+export function getSessionUser(): UserProfile | null {
+  return getStoredSession()?.user ?? null;
+}
+
+/** Saves a freshly issued session (from login/register/session exchange). */
+export async function setBackendSession(issued: BackendSession): Promise<void> {
+  await persistSession({
+    token: issued.sessionToken,
+    expiresAt: Date.now() + issued.sessionExpiresInMs,
+    user: issued.user,
+  });
+}
+
+/** Drops the local session. */
+export async function clearBackendSession(): Promise<void> {
+  await persistSession(null);
+}
+
+/** Replaces the cached profile after a profile update. */
+export async function updateStoredUser(user: UserProfile): Promise<void> {
+  if (!session) return;
+  await persistSession({ ...session, user });
+}
+
+/**
+ * Authenticated request to the backend API. Uses the backend session JWT;
+ * never touches Firebase client SDKs.
+ */
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -191,40 +194,24 @@ export async function apiRequest<T>(
   } = {},
 ): Promise<T> {
   const authenticated = options.authenticated !== false;
-  const user = authenticated ? getFirebaseAuth().currentUser : null;
   const method = options.method ?? 'GET';
   const url = `${getBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
 
-  const send = async (token?: string) => {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-    if (token) headers.Authorization = `Bearer ${token}`;
-
-    return fetchResponse(url, {
-      method,
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    });
-  };
-
-  let token = authenticated ? await getBackendSession() : undefined;
-  if (
-    authenticated &&
-    method !== 'GET' &&
-    cachedSession &&
-    cachedSession.uid === user?.uid
-  ) {
-    cachedSession.profileAvailable = false;
-  }
-  let response = await send(token);
-
-  if (authenticated && response.status === 401 && user) {
-    token = await getBackendSession(true);
-    if (method !== 'GET' && cachedSession && cachedSession.uid === user.uid) {
-      cachedSession.profileAvailable = false;
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (authenticated) {
+    const token = getSessionToken();
+    if (!token) {
+      throw new ApiClientError('Please sign in to continue.', 'auth_required', 401);
     }
-    response = await send(token);
+    headers.Authorization = `Bearer ${token}`;
   }
+
+  const response = await fetchResponse(url, {
+    method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
 
   return readApiData<T>(response);
 }

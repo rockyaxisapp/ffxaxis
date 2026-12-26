@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { getEnv } from './lib/env.js';
+import { attachChatGateway } from './realtime/chat_gateway.js';
 
 const env = getEnv();
 const app = createApp();
@@ -7,6 +8,8 @@ const app = createApp();
 const server = app.listen(env.PORT, () => {
   console.log(`FFx Axis backend listening on http://localhost:${env.PORT}`);
 });
+
+attachChatGateway(server);
 
 function shutdown(signal: string): void {
   console.log(`\n${signal} received — shutting down`);
