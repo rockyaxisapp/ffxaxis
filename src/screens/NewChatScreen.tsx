@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from '../components/ScreenHeader';
+import { ChatBackground } from '../components/ChatBackground';
 import { createPrivateConversation, searchChatUsers } from '../services/chatService';
 import { colors, radius, spacing, typography } from '../theme/tokens';
 import type { MainStackParamList } from '../navigation/types';
@@ -76,8 +77,9 @@ export default function NewChatScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.root} edges={['top']}>
-      <ScreenHeader title="New Message" subtitle="Find a player to chat privately" />
+    <ChatBackground>
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <ScreenHeader title="New Message" subtitle="Find a player to chat privately" />
       <View style={styles.searchBox}>
         <Ionicons name="search-outline" size={18} color={colors.textMuted} />
         <TextInput
@@ -127,12 +129,13 @@ export default function NewChatScreen() {
           </Pressable>
         )}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </ChatBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
+  root: { flex: 1, backgroundColor: 'transparent' },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',

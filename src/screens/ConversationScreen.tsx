@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   Pressable,
@@ -24,7 +23,9 @@ import {
   requestRecordingPermissionsAsync,
 } from 'expo-audio';
 
+import { useAppDialog } from '../components/AppDialog';
 import { useAuth } from '../hooks/useAuth';
+import { ChatBackground } from '../components/ChatBackground';
 import { chatRealtime, type RealtimeEvent } from '../services/chatRealtime';
 import {
   deleteChatMessage,
@@ -32,6 +33,8 @@ import {
   fetchGroupDetails,
   fetchMessages,
   forwardChatMessage,
+  fetchActiveGroupCall,
+  getCallToken,
   markChatRead,
   reactToChatMessage,
   sendChatMessage,
@@ -43,7 +46,9 @@ import type { MainStackParamList } from '../navigation/types';
 import {
   CHAT_REACTIONS,
   type ChatMessage,
+  type CallSession,
   type GroupInfo,
+  type GroupMember,
   type ReactionType,
 } from '../types/chat';
 
@@ -71,6 +76,7 @@ function formatDuration(ms: number | undefined): string {
 }
 
 export default function ConversationScreen() {
+  const { showDialog } = useAppDialog();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { conversationId, title } = route.params;
@@ -88,7 +94,12 @@ export default function ConversationScreen() {
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [reactionTarget, setReactionTarget] = useState<string | null>(null);
   const [typingUsers, setTypingUsers] = useState<Record<string, number>>({});
+  const [peerOnline, setPeerOnline] = useState(false);
   const [group, setGroup] = useState<GroupInfo | null>(null);
+  const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
+  const [activeGroupCall, setActiveGroupCall] = useState<CallSession | null>(null);
+  const [activeGroupCallError, setActiveGroupCallError] = useState<string | null>(null);
+  const [joiningGroupCall, setJoiningGroupCall] = useState(false);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -133,9 +144,30 @@ export default function ConversationScreen() {
   // Group info (for header menu / calls).
   useEffect(() => {
     if (route.params.isGroup === false) return;
+    let cancelled = false;
     fetchGroupDetails(conversationId)
-      .then((details) => setGroup(details.group))
+      .then((details) => {
+        if (!cancelled) {
+          setGroup(details.group);
+          setGroupMembers(details.members);
+        }
+      })
       .catch(() => undefined);
+    fetchActiveGroupCall(conversationId)
+      .then((call) => {
+        if (!cancelled) {
+          setActiveGroupCall(call);
+          setActiveGroupCallError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setActiveGroupCallError(err instanceof Error ? err.message : 'Could not check for an active call.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [conversationId, route.params.isGroup]);
 
   // Live events for this conversation.
@@ -173,6 +205,17 @@ export default function ConversationScreen() {
             else delete next[event.userId];
             return next;
           });
+        }
+      } else if (event.type === 'call') {
+        const call = event.call as CallSession;
+        if (
+          call?.conversationId === conversationId &&
+          call.isGroup &&
+          call.status === 'active'
+        ) {
+          setActiveGroupCall(call);
+        } else if (call?.conversationId === conversationId && call.status === 'ended') {
+          setActiveGroupCall(null);
         }
       }
     });
@@ -238,7 +281,7 @@ export default function ConversationScreen() {
       chatRealtime.setTyping(conversationId, false);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
     } catch (err) {
-      Alert.alert('Message not sent', err instanceof Error ? err.message : 'Try again');
+      showDialog('Message not sent', err instanceof Error ? err.message : 'Try again');
     } finally {
       setSending(false);
     }
@@ -275,7 +318,7 @@ export default function ConversationScreen() {
       appendMessage(sent);
       setReplyTo(null);
     } catch (err) {
-      Alert.alert('Upload failed', err instanceof Error ? err.message : 'Try again');
+      showDialog('Upload failed', err instanceof Error ? err.message : 'Try again');
     } finally {
       setUploadingMedia(false);
     }
@@ -284,7 +327,7 @@ export default function ConversationScreen() {
   const pickImage = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert('Permission required', 'Photo library permission is needed to send images.');
+      showDialog('Permission required', 'Photo library permission is needed to send images.');
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -320,7 +363,7 @@ export default function ConversationScreen() {
     try {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Microphone permission', 'Microphone access is needed to record voice messages.');
+        showDialog('Microphone permission', 'Microphone access is needed to record voice messages.');
         return;
       }
       await recorder.prepareToRecordAsync();
@@ -329,7 +372,7 @@ export default function ConversationScreen() {
       setRecordingMs(0);
       recTimer.current = setInterval(() => setRecordingMs((ms) => ms + 200), 200);
     } catch (err) {
-      Alert.alert('Recording failed', err instanceof Error ? err.message : 'Try again');
+      showDialog('Recording failed', err instanceof Error ? err.message : 'Try again');
     }
   };
 
@@ -376,12 +419,12 @@ export default function ConversationScreen() {
       player.play();
       setPlayingId(message.id);
     } catch {
-      Alert.alert('Playback failed', 'Could not play this voice message.');
+      showDialog('Playback failed', 'Could not play this voice message.');
     }
   };
 
   const openAttachmentMenu = () => {
-    Alert.alert('Send', undefined, [
+    showDialog('Send', undefined, [
       { text: 'Photo / Video', onPress: () => void pickImage() },
       { text: 'Document', onPress: () => void pickDocument() },
       { text: 'Cancel', style: 'cancel' },
@@ -394,12 +437,12 @@ export default function ConversationScreen() {
       const result = await reactToChatMessage(conversationId, message.id, type);
       setMessages((prev) => prev.map((m) => (m.id === message.id ? { ...m, reactions: result.reactions } : m)));
     } catch (err) {
-      Alert.alert('Reaction failed', err instanceof Error ? err.message : 'Try again');
+      showDialog('Reaction failed', err instanceof Error ? err.message : 'Try again');
     }
   };
 
   const deleteMessage = (message: ChatMessage) => {
-    Alert.alert('Delete message', 'What do you want to do?', [
+    showDialog('Delete message', 'What do you want to do?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete for me',
@@ -408,7 +451,7 @@ export default function ConversationScreen() {
             await deleteChatMessage(conversationId, message.id, 'me');
             setMessages((prev) => prev.filter((m) => m.id !== message.id));
           } catch (err) {
-            Alert.alert('Delete failed', err instanceof Error ? err.message : 'Try again');
+            showDialog('Delete failed', err instanceof Error ? err.message : 'Try again');
           }
         },
       },
@@ -426,7 +469,7 @@ export default function ConversationScreen() {
                   ),
                 );
               } catch (err) {
-                Alert.alert('Delete failed', err instanceof Error ? err.message : 'Try again');
+                showDialog('Delete failed', err instanceof Error ? err.message : 'Try again');
               }
             },
           },
@@ -436,16 +479,16 @@ export default function ConversationScreen() {
   };
 
   const forward = (message: ChatMessage) => {
-    Alert.alert('Forward message', 'Forward to another conversation?', [
+    showDialog('Forward message', 'Forward to another conversation?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Forward here',
         onPress: async () => {
           try {
             await forwardChatMessage(conversationId, message.id, [conversationId]);
-            Alert.alert('Forwarded', 'Message forwarded.');
+            showDialog('Forwarded', 'Message forwarded.');
           } catch (err) {
-            Alert.alert('Forward failed', err instanceof Error ? err.message : 'Try again');
+            showDialog('Forward failed', err instanceof Error ? err.message : 'Try again');
           }
         },
       },
@@ -471,165 +514,279 @@ export default function ConversationScreen() {
         peerName: title,
       });
     } catch (err) {
-      Alert.alert(kind === 'video' ? 'Video call' : 'Voice call', err instanceof Error ? err.message : 'Try again');
+      showDialog(kind === 'video' ? 'Video call' : 'Voice call', err instanceof Error ? err.message : 'Try again');
+    }
+  };
+
+  const joinActiveGroupCall = async () => {
+    if (!activeGroupCall || joiningGroupCall) return;
+    setJoiningGroupCall(true);
+    try {
+      const result = await getCallToken(activeGroupCall.id);
+      navigation.navigate('Call', {
+        callId: result.call.id,
+        kind: result.call.kind,
+        isGroup: true,
+        conversationId,
+        role: 'caller',
+        room: result.token.room,
+        token: result.token.token,
+        url: result.token.url,
+        peerName: title,
+      });
+    } catch (err) {
+      showDialog('Join group call', err instanceof Error ? err.message : 'Could not join the call.');
+    } finally {
+      setJoiningGroupCall(false);
     }
   };
 
   const openMenu = () => {
-    Alert.alert('Message options', undefined, [
+    showDialog('Message options', undefined, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Copy text', onPress: () => { } },
     ]);
   };
   void openMenu;
 
-  const renderMessage = ({ item }: { item: ChatMessage }) => {
-    const mine = item.senderId === myUid;
-    const reactions = Object.entries(item.reactions ?? {}).filter(([, users]) => users.length > 0);
-    return (
-      <View style={[styles.messageRow, mine && styles.messageRowMine]}>
-        <Pressable
-          onLongPress={() => setReactionTarget(reactionTarget === item.id ? null : item.id)}
-          delayLongPress={300}
-          style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleOther]}
-        >
-          {item.replyPreview ? (
-            <View style={styles.replyQuote}>
-              <Text style={styles.replyQuoteText} numberOfLines={2}>
-                ↪ {item.replyPreview.text}
-              </Text>
-            </View>
-          ) : null}
+  /** Day header text for date dividers between messages. */
+  const dayLabel = (iso: string | null): string => {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime())) return '';
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    if (date.toDateString() === today.toDateString()) return 'Today';
+    if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  };
 
-          {item.deletedForEveryone ? (
-            <Text style={[styles.messageText, { fontStyle: 'italic', color: colors.textFaint }]}>
-              Message deleted
-            </Text>
+  const renderMessage = ({ item, index }: { item: ChatMessage; index: number }) => {
+    const mine = item.senderId === myUid;
+    const prev = messages[index - 1];
+    const next = messages[index + 1];
+    const sameDayPrev = prev && dayLabel(prev.createdAt) === dayLabel(item.createdAt);
+    const sameSenderPrev = prev?.senderId === item.senderId && sameDayPrev;
+    const sameSenderNext = next?.senderId === item.senderId && dayLabel(next.createdAt) === dayLabel(item.createdAt);
+    const senderMember = groupMembers.find((member) => member.userId === item.senderId);
+    const senderAvatar = mine
+      ? profile?.profileImageUrl || item.senderAvatar
+      : group
+        ? senderMember?.user.avatar || item.senderAvatar
+        : route.params.otherUserAvatar || item.senderAvatar;
+    const senderName = senderMember?.user.realName || senderMember?.user.username || `Member ${item.senderId.slice(-4)}`;
+    // Messenger-style grouping: first of a run shows avatar/name, last shows the
+    // read/delivered ticks + time; middle bubbles are tightened.
+    const isFirstInGroup = !sameSenderPrev;
+    const isLastInGroup = !sameSenderNext;
+    const showDayDivider = !sameDayPrev;
+    const reactions = Object.entries(item.reactions ?? {}).filter(([, users]) => users.length > 0);
+
+    const bubbleShape = [
+      styles.bubble,
+      mine ? styles.bubbleMine : styles.bubbleOther,
+      !isFirstInGroup && (mine ? styles.bubbleMineMid : styles.bubbleOtherMid),
+      !isLastInGroup && (mine ? styles.bubbleMineMid : styles.bubbleOtherMid),
+      isFirstInGroup && (mine ? styles.bubbleMineFirst : styles.bubbleOtherFirst),
+      isLastInGroup && (mine ? styles.bubbleMineLast : styles.bubbleOtherLast),
+    ];
+
+    return (
+      <View>
+        {showDayDivider ? <Text style={styles.dayDivider}>{dayLabel(item.createdAt)}</Text> : null}
+        <View
+          style={[
+            styles.messageRow,
+            mine && styles.messageRowMine,
+            isFirstInGroup && { marginTop: 6 },
+            !isLastInGroup && { marginBottom: 0 },
+          ]}
+        >
+          {isFirstInGroup ? (
+            <View style={[styles.senderAvatar, mine && styles.senderAvatarMine]}>
+              {senderAvatar ? (
+                <Image source={{ uri: senderAvatar }} style={styles.senderAvatarImage} />
+              ) : (
+                <Ionicons name="person" size={16} color={colors.primaryBright} />
+              )}
+            </View>
           ) : (
-            <>
-              {item.type === 'image' && item.attachment ? (
-                <Pressable onPress={() => void Linking.openURL(item.attachment!.url)}>
-                  <Image source={{ uri: item.attachment.url }} style={styles.imageAttachment} resizeMode="cover" />
-                </Pressable>
-              ) : null}
-              {item.type === 'video' && item.attachment ? (
-                <Pressable onPress={() => void Linking.openURL(item.attachment!.url)} style={styles.videoAttachment}>
-                  <Ionicons name="play-circle" size={38} color={colors.white} />
-                  <Text style={styles.attachmentLabel}>Video</Text>
-                </Pressable>
-              ) : null}
-              {item.type === 'file' && item.attachment ? (
-                <Pressable onPress={() => void Linking.openURL(item.attachment!.url)} style={styles.fileAttachment}>
-                  <Ionicons name="document-attach-outline" size={22} color={colors.primaryBright} />
-                  <Text style={styles.fileName} numberOfLines={1}>
-                    {item.attachment.name || 'File'}
-                  </Text>
-                </Pressable>
-              ) : null}
-              {item.type === 'audio' && item.attachment ? (
-                <Pressable onPress={() => void playVoice(item)} style={styles.voiceRow}>
-                  <Ionicons
-                    name={playingId === item.id ? 'pause-circle' : 'play-circle'}
-                    size={30}
-                    color={colors.primaryBright}
-                  />
-                  <View style={styles.waveform}>
-                    {(item.attachment.waveform ?? Array.from({ length: 24 }, (_, i) => 0.3 + ((i * 7) % 10) / 20)).map(
-                      (v, i) => (
-                        <View key={i} style={[styles.waveBar, { height: 6 + v * 20 }]} />
-                      ),
-                    )}
-                  </View>
-                  <Text style={styles.voiceDuration}>{formatDuration(item.attachment.durationMs)}</Text>
-                </Pressable>
-              ) : null}
-              {item.text ? (
-                <Text style={[styles.messageText, mine && styles.messageTextMine]}>{item.text}</Text>
-              ) : null}
-            </>
+            <View style={{ width: 28 }} />
           )}
 
-          <View style={styles.messageFooter}>
-            <Text style={styles.messageTime}>{timeLabel(item.createdAt)}</Text>
-            {item.editedAt ? <Text style={styles.editedLabel}>edited</Text> : null}
-            {mine ? (
-              <Ionicons
-                name="checkmark-done"
-                size={14}
-                color={colors.primaryBright}
-                style={{ marginLeft: 4 }}
-              />
+          <View style={{ maxWidth: '80%' }}>
+            {!mine && isFirstInGroup && group ? (
+              <Text style={styles.senderName} numberOfLines={1}>
+                {senderName}
+              </Text>
+            ) : null}
+
+            <Pressable
+              onLongPress={() => setReactionTarget(reactionTarget === item.id ? null : item.id)}
+              delayLongPress={280}
+              style={bubbleShape}
+            >
+              {item.replyPreview ? (
+                <View style={[styles.replyQuote, mine && styles.replyQuoteMine]}>
+                  <Text style={[styles.replyQuoteText, !mine && { color: colors.textMuted }]} numberOfLines={2}>
+                    ↪ {item.replyPreview.text}
+                  </Text>
+                </View>
+              ) : null}
+
+              {item.deletedForEveryone ? (
+                <Text style={[styles.messageText, { fontStyle: 'italic', color: colors.textFaint }]}>
+                  Message deleted
+                </Text>
+              ) : (
+                <>
+                  {item.type === 'image' && item.attachment ? (
+                    <Pressable onPress={() => void Linking.openURL(item.attachment!.url)}>
+                      <Image source={{ uri: item.attachment.url }} style={styles.imageAttachment} resizeMode="cover" />
+                    </Pressable>
+                  ) : null}
+                  {item.type === 'video' && item.attachment ? (
+                    <Pressable onPress={() => void Linking.openURL(item.attachment!.url)} style={styles.videoAttachment}>
+                      <Ionicons name="play-circle" size={38} color={colors.white} />
+                      <Text style={styles.attachmentLabel}>Video</Text>
+                    </Pressable>
+                  ) : null}
+                  {item.type === 'file' && item.attachment ? (
+                    <Pressable onPress={() => void Linking.openURL(item.attachment!.url)} style={styles.fileAttachment}>
+                      <Ionicons name="document-attach-outline" size={22} color={colors.primaryBright} />
+                      <Text style={styles.fileName} numberOfLines={1}>
+                        {item.attachment.name || 'File'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {item.type === 'audio' && item.attachment ? (
+                    <Pressable onPress={() => void playVoice(item)} style={styles.voiceRow}>
+                      <Ionicons
+                        name={playingId === item.id ? 'pause-circle' : 'play-circle'}
+                        size={30}
+                        color={mine ? colors.white : colors.primaryBright}
+                      />
+                      <View style={styles.waveform}>
+                        {(item.attachment.waveform ?? Array.from({ length: 24 }, (_, i) => 0.3 + ((i * 7) % 10) / 20)).map(
+                          (v, i) => (
+                            <View
+                              key={i}
+                              style={[styles.waveBar, { height: 6 + v * 20 }, mine && { backgroundColor: 'rgba(255,255,255,0.9)' }]}
+                            />
+                          ),
+                        )}
+                      </View>
+                      <Text style={[styles.voiceDuration, mine && { color: colors.white }]}>
+                        {formatDuration(item.attachment.durationMs)}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {item.text ? (
+                    <Text style={[styles.messageText, mine && styles.messageTextMine]}>{item.text}</Text>
+                  ) : null}
+                </>
+              )}
+
+              {/* Time + ticks inside the bubble, shown on the last message of a run. */}
+              {isLastInGroup ? (
+                <View style={styles.messageFooter}>
+                  {item.editedAt ? <Text style={styles.editedLabel}>edited </Text> : null}
+                  <Text style={styles.messageTime}>{timeLabel(item.createdAt)}</Text>
+                  {mine ? (
+                    <Ionicons
+                      name="checkmark-done"
+                      size={14}
+                      color={colors.primaryBright}
+                      style={{ marginLeft: 4 }}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+            </Pressable>
+
+            {reactions.length > 0 ? (
+              <View style={[styles.reactionsRow, mine && { justifyContent: 'flex-end' }]}>
+                {reactions.map(([type, users]) => {
+                  const meta = CHAT_REACTIONS.find((r) => r.type === type);
+                  return (
+                    <View key={type} style={[styles.reactionPill, users.includes(myUid) && styles.reactionPillMine]}>
+                      <Text style={styles.reactionEmoji}>{meta?.emoji ?? '👍'}</Text>
+                      <Text style={styles.reactionCount}>{users.length}</Text>
+                    </View>
+                  );
+                })}
+              </View>
             ) : null}
           </View>
-        </Pressable>
 
-        {reactions.length > 0 ? (
-          <View style={[styles.reactionsRow, mine && { justifyContent: 'flex-end' }]}>
-            {reactions.map(([type, users]) => {
-              const meta = CHAT_REACTIONS.find((r) => r.type === type);
-              return (
-                <View key={type} style={[styles.reactionPill, users.includes(myUid) && styles.reactionPillMine]}>
-                  <Text style={styles.reactionEmoji}>{meta?.emoji ?? '👍'}</Text>
-                  <Text style={styles.reactionCount}>{users.length}</Text>
-                </View>
-              );
-            })}
-          </View>
-        ) : null}
-
-        {reactionTarget === item.id && !item.deletedForEveryone ? (
-          <View style={[styles.quickActions, mine && { alignSelf: 'flex-end' }]}>
-            <View style={styles.reactionPicker}>
-              {CHAT_REACTIONS.map((r) => (
-                <Pressable key={r.type} onPress={() => void react(item, r.type)} style={styles.reactionBtn}>
-                  <Text style={{ fontSize: 20 }}>{r.emoji}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <View style={styles.actionRow}>
-              <Pressable
-                onPress={() => {
-                  setReplyTo(item);
-                  setReactionTarget(null);
-                }}
-                style={styles.actionBtn}
-              >
-                <Ionicons name="return-up-back-outline" size={15} color={colors.textMuted} />
-                <Text style={styles.actionLabel}>Reply</Text>
-              </Pressable>
-              {mine && item.type === 'text' ? (
+          {reactionTarget === item.id && !item.deletedForEveryone ? (
+            <View style={[styles.quickActions, mine && { alignSelf: 'flex-end' }]}>
+              <View style={styles.reactionPicker}>
+                {CHAT_REACTIONS.map((r) => (
+                  <Pressable key={r.type} onPress={() => void react(item, r.type)} style={styles.reactionBtn}>
+                    <Text style={{ fontSize: 20 }}>{r.emoji}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <View style={styles.actionRow}>
                 <Pressable
                   onPress={() => {
-                    setEditing(item);
-                    setText(item.text);
+                    setReplyTo(item);
                     setReactionTarget(null);
                   }}
                   style={styles.actionBtn}
                 >
-                  <Ionicons name="create-outline" size={15} color={colors.textMuted} />
-                  <Text style={styles.actionLabel}>Edit</Text>
+                  <Ionicons name="return-up-back-outline" size={15} color={colors.textMuted} />
+                  <Text style={styles.actionLabel}>Reply</Text>
                 </Pressable>
-              ) : null}
-              <Pressable onPress={() => forward(item)} style={styles.actionBtn}>
-                <Ionicons name="arrow-redo-outline" size={15} color={colors.textMuted} />
-                <Text style={styles.actionLabel}>Forward</Text>
-              </Pressable>
-              <Pressable onPress={() => deleteMessage(item)} style={styles.actionBtn}>
-                <Ionicons name="trash-outline" size={15} color={colors.danger} />
-                <Text style={[styles.actionLabel, { color: colors.danger }]}>Delete</Text>
-              </Pressable>
+                {mine && item.type === 'text' ? (
+                  <Pressable
+                    onPress={() => {
+                      setEditing(item);
+                      setText(item.text);
+                      setReactionTarget(null);
+                    }}
+                    style={styles.actionBtn}
+                  >
+                    <Ionicons name="create-outline" size={15} color={colors.textMuted} />
+                    <Text style={styles.actionLabel}>Edit</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={() => forward(item)} style={styles.actionBtn}>
+                  <Ionicons name="arrow-redo-outline" size={15} color={colors.textMuted} />
+                  <Text style={styles.actionLabel}>Forward</Text>
+                </Pressable>
+                <Pressable onPress={() => deleteMessage(item)} style={styles.actionBtn}>
+                  <Ionicons name="trash-outline" size={15} color={colors.danger} />
+                  <Text style={[styles.actionLabel, { color: colors.danger }]}>Delete</Text>
+                </Pressable>
+              </View>
             </View>
-          </View>
-        ) : null}
+          ) : null}
+        </View>
       </View>
     );
   };
 
+  // Presence: mark the other user online when the socket reports it.
+  useEffect(() => {
+    const otherId = route.params.otherUserId;
+    if (!otherId) return;
+    const unsubscribe = chatRealtime.addListener((event) => {
+      if (event.type === 'presence' && event.userId === otherId) {
+        setPeerOnline(event.online);
+      }
+    });
+    return unsubscribe;
+  }, [route.params.otherUserId]);
+
   const typingNames = Object.keys(typingUsers).length;
 
   return (
-    <SafeAreaView style={styles.root} edges={['top']}>
-      <View style={styles.headerRow}>
+    <ChatBackground>
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <View style={styles.headerRow}>
         <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={styles.headerBtn}>
           <Ionicons name="arrow-back" size={22} color={colors.text} />
         </Pressable>
@@ -641,16 +798,31 @@ export default function ConversationScreen() {
           }
           style={styles.headerCenter}
         >
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {title}
-          </Text>
-          <Text style={styles.headerSub} numberOfLines={1}>
-            {typingNames > 0
-              ? 'typing…'
-              : group
-                ? `${group.name}${group.isOfficial ? ' · Official' : ''}`
-                : 'Private chat'}
-          </Text>
+          <View style={[styles.headerAvatar, group && { backgroundColor: 'rgba(168, 85, 247, 0.32)' }]}>
+            {group?.picture || (!group && route.params.otherUserAvatar) ? (
+              <Image
+                source={{ uri: group?.picture || route.params.otherUserAvatar! }}
+                style={styles.headerAvatarImg}
+              />
+            ) : (
+              <Ionicons name={group ? 'people' : 'person'} size={17} color={group ? colors.authPurple : colors.primaryBright} />
+            )}
+            {!group && peerOnline ? <View style={styles.headerOnlineDot} /> : null}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              {title}
+            </Text>
+            <Text style={[styles.headerSub, peerOnline && typingNames === 0 && { color: colors.success }]} numberOfLines={1}>
+              {typingNames > 0
+                ? 'typing…'
+                : group
+                  ? `${group.name}${group.isOfficial ? ' · Official' : ''}`
+                  : peerOnline
+                    ? 'Active now'
+                    : 'Private chat'}
+            </Text>
+          </View>
         </Pressable>
         {!group || group.isOfficial || group.whoCanSendMessages !== 'admins' ? (
           <>
@@ -663,6 +835,49 @@ export default function ConversationScreen() {
           </>
         ) : null}
       </View>
+
+      {activeGroupCall ? (
+        <Pressable
+          onPress={() => void joinActiveGroupCall()}
+          disabled={joiningGroupCall}
+          style={({ pressed }) => [styles.activeCallBanner, pressed && { opacity: 0.8 }]}
+        >
+          <View style={styles.activeCallIcon}>
+            <Ionicons name={activeGroupCall.kind === 'video' ? 'videocam' : 'call'} size={18} color={colors.white} />
+          </View>
+          <View style={styles.activeCallCopy}>
+            <Text style={styles.activeCallTitle}>Live group call</Text>
+            <Text style={styles.activeCallSubtitle}>Tap to join your group</Text>
+          </View>
+          {joiningGroupCall ? (
+            <ActivityIndicator color={colors.white} />
+          ) : (
+            <View style={styles.joinCallPill}>
+              <Text style={styles.joinCallLabel}>Join</Text>
+              <Ionicons name="arrow-forward" size={14} color={colors.white} />
+            </View>
+          )}
+        </Pressable>
+      ) : null}
+      {activeGroupCallError ? (
+        <View style={styles.errorBox}>
+          <Text style={styles.errorText}>{activeGroupCallError}</Text>
+          <Pressable
+            onPress={() => {
+              setActiveGroupCallError(null);
+              void fetchActiveGroupCall(conversationId)
+                .then(setActiveGroupCall)
+                .catch((err: unknown) => {
+                  setActiveGroupCallError(err instanceof Error ? err.message : 'Could not check for an active call.');
+                });
+            }}
+          >
+            <Text style={{ color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '700' }}>
+              Retry
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {error ? (
         <View style={styles.errorBox}>
@@ -794,25 +1009,81 @@ export default function ConversationScreen() {
           )}
         </View>
       )}
-    </SafeAreaView>
+      </SafeAreaView>
+    </ChatBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
+  root: { flex: 1, backgroundColor: 'transparent' },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: colors.surfaceBorder,
+    borderBottomColor: 'rgba(30, 39, 53, 0.8)',
+    backgroundColor: 'rgba(9, 13, 22, 0.72)',
     gap: spacing.xs,
   },
   headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  headerCenter: { flex: 1, paddingHorizontal: spacing.xs },
+  headerCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xs },
+  headerAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(56, 182, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  headerAvatarImg: { width: 36, height: 36, borderRadius: 18 },
+  headerOnlineDot: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: colors.success,
+    borderWidth: 2,
+    borderColor: '#0B1020',
+  },
   headerTitle: { color: colors.text, fontSize: typography.body.fontSize, fontWeight: '800' },
   headerSub: { color: colors.textMuted, fontSize: typography.tiny.fontSize },
+  activeCallBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: 'rgba(27, 149, 91, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(133, 255, 197, 0.45)',
+  },
+  activeCallIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  activeCallCopy: { flex: 1 },
+  activeCallTitle: { color: colors.white, fontSize: typography.small.fontSize, fontWeight: '800' },
+  activeCallSubtitle: { color: 'rgba(255,255,255,0.78)', fontSize: typography.tiny.fontSize, marginTop: 2 },
+  joinCallPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(0,0,0,0.18)',
+  },
+  joinCallLabel: { color: colors.white, fontSize: typography.tiny.fontSize, fontWeight: '800' },
   errorBox: { backgroundColor: colors.dangerSoft, padding: spacing.sm },
   errorText: { color: colors.danger, fontSize: typography.tiny.fontSize, textAlign: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -829,22 +1100,66 @@ const styles = StyleSheet.create({
   },
   loadOlderText: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '700' },
   emptyText: { color: colors.textFaint, fontSize: typography.small.fontSize, textAlign: 'center', marginTop: spacing.xxl },
-  messageRow: { alignItems: 'flex-start', marginVertical: 2 },
-  messageRowMine: { alignItems: 'flex-end' },
+  dayDivider: {
+    color: colors.textFaint,
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+    letterSpacing: 0.3,
+  },
+  senderAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(56, 182, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+    marginTop: 18,
+  },
+  senderAvatarMine: { marginRight: 0, marginLeft: 8 },
+  senderAvatarImage: { width: 28, height: 28, borderRadius: 14 },
+  senderName: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 3,
+    marginLeft: 4,
+  },
+  messageRow: { flexDirection: 'row', alignItems: 'flex-end', marginVertical: 1 },
+  messageRowMine: { flexDirection: 'row-reverse' },
   bubble: {
-    maxWidth: '82%',
-    borderRadius: radius.lg,
+    maxWidth: '100%',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
+    borderRadius: 20,
   },
-  bubbleOther: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder },
-  bubbleMine: { backgroundColor: colors.primary },
+  bubbleOther: {
+    backgroundColor: 'rgba(19, 25, 39, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 182, 255, 0.14)',
+  },
+  bubbleMine: {
+    backgroundColor: 'rgba(30, 144, 255, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(120, 200, 255, 0.35)',
+  },
+  // Tighten corners on consecutive bubbles from the same sender.
+  bubbleOtherMid: { borderBottomLeftRadius: 6 },
+  bubbleMineMid: { borderBottomRightRadius: 6 },
+  bubbleOtherFirst: { borderTopLeftRadius: 20, borderBottomLeftRadius: 6 },
+  bubbleMineFirst: { borderTopRightRadius: 20, borderBottomRightRadius: 6 },
+  bubbleOtherLast: { borderBottomLeftRadius: 6, borderTopLeftRadius: 6 },
+  bubbleMineLast: { borderBottomRightRadius: 6, borderTopRightRadius: 6 },
   replyQuote: {
-    borderLeftWidth: 2,
-    borderLeftColor: 'rgba(255,255,255,0.6)',
+    borderLeftWidth: 3,
+    borderLeftColor: colors.primaryBright,
     paddingLeft: spacing.sm,
     marginBottom: 4,
   },
+  replyQuoteMine: { borderLeftColor: 'rgba(255,255,255,0.75)' },
   replyQuoteText: { color: 'rgba(255,255,255,0.85)', fontSize: typography.tiny.fontSize },
   messageText: { color: colors.text, fontSize: typography.body.fontSize, lineHeight: 21 },
   messageTextMine: { color: colors.white },
@@ -918,8 +1233,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
+    borderTopColor: 'rgba(30, 39, 53, 0.8)',
+    backgroundColor: 'rgba(9, 13, 22, 0.78)',
   },
   input: {
     flex: 1,

@@ -150,7 +150,7 @@ export const ProductInputSchema = z
     price: z.number().min(0).max(100000).default(0),
     currency: z.string().trim().length(3).default('INR'),
     coverImageUrl: z.string().trim().max(2048).default(''),
-    previewImageUrls: z.array(z.string().trim().max(2048)).max(10).default([]),
+    previewVideoUrl: z.string().trim().max(2048).default(''),
     downloadUrl: z.string().trim().max(2048).default(''),
     purchaseUrl: z.string().trim().max(2048).default(''),
     compatibility: z.string().trim().max(300).default(''),

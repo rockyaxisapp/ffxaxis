@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
+  ImageBackground,
   Linking,
   Pressable,
   ScrollView,
@@ -16,7 +16,8 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ScreenHeader } from '../components/ScreenHeader';
+import { useAppDialog } from '../components/AppDialog';
+import { useAuth } from '../hooks/useAuth';
 import {
   addComment,
   deleteComment,
@@ -40,8 +41,44 @@ import {
 
 type Nav = NativeStackNavigationProp<MainStackParamList, 'AnnouncementDetail'>;
 type Route = RouteProp<MainStackParamList, 'AnnouncementDetail'>;
+const APP_BACKGROUND = require('../../assets/images/app-background.jpeg');
 
 const REACTION_ORDER: ReactionType[] = ['like', 'love', 'fire', 'interesting', 'support'];
+const REACTION_EMOJI: Record<ReactionType, string> = {
+  like: '👍',
+  love: '❤️',
+  fire: '🔥',
+  interesting: '🤔',
+  support: '🙌',
+};
+
+function NoticeDetailHeader({
+  subtitle,
+  onBack,
+}: {
+  subtitle: string;
+  onBack: () => void;
+}) {
+  return (
+    <View style={styles.detailHeader}>
+      <Pressable
+        onPress={onBack}
+        style={({ pressed }) => [styles.backButton, pressed && { opacity: 0.7 }]}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+      >
+        <Ionicons name="arrow-back" size={20} color={colors.text} />
+      </Pressable>
+      <View style={styles.detailHeaderCopy}>
+        <Text style={styles.detailHeaderTitle}>Post Details</Text>
+        {subtitle ? <Text style={styles.detailHeaderSubtitle} numberOfLines={1}>{subtitle}</Text> : null}
+      </View>
+      <View style={styles.detailHeaderIcon}>
+        <Ionicons name="megaphone" size={18} color={colors.primaryBright} />
+      </View>
+    </View>
+  );
+}
 
 function timeAgo(iso: string | null): string {
   if (!iso) return '';
@@ -64,6 +101,8 @@ function linkLabel(url: string): string {
 }
 
 export default function AnnouncementDetailScreen() {
+  const { showDialog } = useAppDialog();
+  const { profile } = useAuth();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { announcementId } = route.params;
@@ -116,9 +155,9 @@ export default function AnnouncementDetailScreen() {
     try {
       await Linking.openURL(url);
     } catch {
-      Alert.alert('Cannot open link', url);
+      showDialog('Cannot open link', url);
     }
-  }, []);
+  }, [showDialog]);
 
   const onReact = async (type: ReactionType) => {
     if (!announcement) return;
@@ -128,7 +167,7 @@ export default function AnnouncementDetailScreen() {
       setMyReaction(result.myReaction);
       setAnnouncement({ ...announcement, reactionCounts: result.reactionCounts });
     } catch (err) {
-      Alert.alert('Reaction failed', err instanceof Error ? err.message : 'Try again');
+      showDialog('Reaction failed', err instanceof Error ? err.message : 'Try again');
     } finally {
       setBusy(null);
     }
@@ -162,14 +201,14 @@ export default function AnnouncementDetailScreen() {
       }
       setNewComment('');
     } catch (err) {
-      Alert.alert('Could not post comment', err instanceof Error ? err.message : 'Try again');
+      showDialog('Could not post comment', err instanceof Error ? err.message : 'Try again');
     } finally {
       setBusy(null);
     }
   };
 
   const onDeleteComment = (comment: Comment) => {
-    Alert.alert('Delete comment', 'This will remove the comment and its replies.', [
+    showDialog('Delete comment', 'This will remove the comment and its replies.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -179,7 +218,7 @@ export default function AnnouncementDetailScreen() {
             await deleteComment(comment.id);
             setComments((prev) => prev.filter((c) => c.id !== comment.id));
           } catch (err) {
-            Alert.alert('Delete failed', err instanceof Error ? err.message : 'Try again');
+            showDialog('Delete failed', err instanceof Error ? err.message : 'Try again');
           }
         },
       },
@@ -194,12 +233,12 @@ export default function AnnouncementDetailScreen() {
       setComments(apply);
       setReplies((prev) => Object.fromEntries(Object.entries(prev).map(([k, v]) => [k, apply(v)])));
     } catch (err) {
-      Alert.alert('Like failed', err instanceof Error ? err.message : 'Try again');
+      showDialog('Like failed', err instanceof Error ? err.message : 'Try again');
     }
   };
 
   const onReportComment = (comment: Comment) => {
-    Alert.alert('Report comment', 'Report this comment to the FFx Axis moderators?', [
+    showDialog('Report comment', 'Report this comment to the FFx Axis moderators?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Report',
@@ -207,9 +246,9 @@ export default function AnnouncementDetailScreen() {
         onPress: async () => {
           try {
             await reportComment(comment.id, 'spam');
-            Alert.alert('Reported', 'Thanks — our moderators will review this comment.');
+            showDialog('Reported', 'Thanks — our moderators will review this comment.');
           } catch (err) {
-            Alert.alert('Report failed', err instanceof Error ? err.message : 'Try again');
+            showDialog('Report failed', err instanceof Error ? err.message : 'Try again');
           }
         },
       },
@@ -227,7 +266,7 @@ export default function AnnouncementDetailScreen() {
       setReplies((prev) => ({ ...prev, [commentId]: list }));
       setOpenReplies((prev) => ({ ...prev, [commentId]: true }));
     } catch (err) {
-      Alert.alert('Could not load replies', err instanceof Error ? err.message : 'Try again');
+      showDialog('Could not load replies', err instanceof Error ? err.message : 'Try again');
     } finally {
       setBusy(null);
     }
@@ -241,7 +280,7 @@ export default function AnnouncementDetailScreen() {
       setComments((prev) => [...prev, ...page.comments]);
       setCommentCursor(page.nextCursor);
     } catch (err) {
-      Alert.alert('Could not load comments', err instanceof Error ? err.message : 'Try again');
+      showDialog('Could not load comments', err instanceof Error ? err.message : 'Try again');
     } finally {
       setBusy(null);
     }
@@ -250,7 +289,9 @@ export default function AnnouncementDetailScreen() {
   if (loading && !announcement) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="Notice" subtitle="Loading…" />
+        <ImageBackground source={APP_BACKGROUND} resizeMode="cover" style={styles.fillBackground} />
+        <View style={styles.backgroundScrim} pointerEvents="none" />
+        <NoticeDetailHeader subtitle="Loading notice" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           <ActivityIndicator color={colors.primaryBright} />
         </View>
@@ -261,7 +302,9 @@ export default function AnnouncementDetailScreen() {
   if (!announcement) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="Notice" subtitle="Unavailable" />
+        <ImageBackground source={APP_BACKGROUND} resizeMode="cover" style={styles.fillBackground} />
+        <View style={styles.backgroundScrim} pointerEvents="none" />
+        <NoticeDetailHeader subtitle="Unavailable" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           <Ionicons name="megaphone-outline" size={40} color={colors.textFaint} />
           <Text style={styles.errorText}>{error ?? 'This notice is no longer available.'}</Text>
@@ -278,26 +321,45 @@ export default function AnnouncementDetailScreen() {
   const reactionsEnabled =
     announcement.reactionsEnabled && (settings?.reactionsGloballyEnabled ?? true);
   const allowedReactions = settings?.allowedReactionTypes ?? REACTION_ORDER;
+  const availableReactions = REACTION_ORDER.filter((type) => allowedReactions.includes(type));
+
+  const openAuthorProfile = (author: Comment['author']) => {
+    if (!author.uid) return;
+    navigation.navigate('PublicProfile', { uid: author.uid });
+  };
 
   const renderComment = (comment: Comment, isReply = false) => {
     const open = openReplies[comment.id];
     const thread = replies[comment.id] ?? [];
+    const commentAvatar = comment.author.uid === profile?.uid
+      ? profile.profileImageUrl || comment.author.avatar
+      : comment.author.avatar;
     return (
       <View key={comment.id} style={[styles.comment, isReply && styles.reply]}>
-        <View style={styles.commentAvatar}>
-          {comment.author.avatar ? (
-            <Image source={{ uri: comment.author.avatar }} style={styles.commentAvatarImage} />
+        <Pressable
+          onPress={() => openAuthorProfile(comment.author)}
+          style={({ pressed }) => [styles.commentAvatar, pressed && { opacity: 0.72 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${comment.author.realName || comment.author.username}'s profile`}
+        >
+          {commentAvatar ? (
+            <Image source={{ uri: commentAvatar }} style={styles.commentAvatarImage} />
           ) : (
             <Text style={styles.commentAvatarText}>
               {(comment.author.realName || comment.author.username || '?').charAt(0).toUpperCase()}
             </Text>
           )}
-        </View>
+        </Pressable>
         <View style={{ flex: 1 }}>
           <View style={styles.commentHead}>
-            <Text style={styles.commentUser} numberOfLines={1}>
-              @{comment.author.username}
-            </Text>
+            <Pressable
+              onPress={() => openAuthorProfile(comment.author)}
+              style={({ pressed }) => pressed && { opacity: 0.72 }}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${comment.author.realName || comment.author.username}'s profile`}
+            >
+              <Text style={styles.commentUser} numberOfLines={1}>@{comment.author.username}</Text>
+            </Pressable>
             <Text style={styles.commentTime}>{timeAgo(comment.createdAt)}</Text>
           </View>
 
@@ -341,7 +403,7 @@ export default function AnnouncementDetailScreen() {
                         setEditBody('');
                         setNewComment('');
                       } catch (err) {
-                        Alert.alert('Edit failed', err instanceof Error ? err.message : 'Try again');
+                        showDialog('Edit failed', err instanceof Error ? err.message : 'Try again');
                       } finally {
                         setBusy(null);
                       }
@@ -432,12 +494,19 @@ export default function AnnouncementDetailScreen() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <ScreenHeader title="Notice" subtitle={announcement.categoryName || ''} />
+      <ImageBackground source={APP_BACKGROUND} resizeMode="cover" style={styles.fillBackground} />
+      <View style={styles.backgroundScrim} pointerEvents="none" />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <NoticeDetailHeader
+          subtitle={announcement.categoryName || 'Official update'}
+          onBack={() => navigation.goBack()}
+        />
+        <View style={styles.postCard}>
         {announcement.coverImage ? (
           <Image source={{ uri: announcement.coverImage }} style={styles.cover} resizeMode="cover" />
         ) : null}
 
+        <View style={styles.postCardBody}>
         <View style={styles.badgeRow}>
           {announcement.isPinned ? (
             <View style={styles.pinBadge}>
@@ -460,8 +529,17 @@ export default function AnnouncementDetailScreen() {
 
         <View style={styles.authorRow}>
           <View style={styles.authorAvatar}>
-            {announcement.authorAvatar ? (
-              <Image source={{ uri: announcement.authorAvatar }} style={styles.authorAvatarImage} />
+            {(announcement.authorId === profile?.uid
+              ? profile.profileImageUrl || announcement.authorAvatar
+              : announcement.authorAvatar) ? (
+              <Image
+                source={{
+                  uri: announcement.authorId === profile?.uid
+                    ? profile.profileImageUrl || announcement.authorAvatar
+                    : announcement.authorAvatar,
+                }}
+                style={styles.authorAvatarImage}
+              />
             ) : (
               <Ionicons
                 name={announcement.authorRole === 'admin' ? 'shield-checkmark' : 'person'}
@@ -478,8 +556,9 @@ export default function AnnouncementDetailScreen() {
               ) : null}
             </View>
             <Text style={styles.authorMeta}>
-              {announcement.authorRole === 'admin' ? 'FFx Axis Team' : 'Official Creator'} ·{' '}
-              {timeAgo(announcement.publishedAt ?? announcement.createdAt)}
+              {announcement.authorRole === 'admin'
+                ? timeAgo(announcement.publishedAt ?? announcement.createdAt)
+                : `Official Creator · ${timeAgo(announcement.publishedAt ?? announcement.createdAt)}`}
             </Text>
           </View>
           <Pressable
@@ -492,6 +571,8 @@ export default function AnnouncementDetailScreen() {
         </View>
 
         <Text style={styles.description}>{announcement.description}</Text>
+        </View>
+        </View>
 
         {/* Media gallery */}
         {announcement.media.length > 0 ? (
@@ -560,36 +641,62 @@ export default function AnnouncementDetailScreen() {
         {/* Reactions */}
         {reactionsEnabled ? (
           <View style={styles.reactionsBox}>
-            <Text style={styles.sectionLabel}>Reactions</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.reactionsRow}>
-              {REACTION_ORDER.filter((type) => allowedReactions.includes(type)).map((type) => {
-                const meta = REACTION_LABELS[type];
-                const active = myReaction === type;
-                const count = announcement.reactionCounts[type] ?? 0;
-                return (
-                  <Pressable
-                    key={type}
-                    onPress={() => void onReact(type)}
-                    disabled={busy === `react-${type}`}
-                    style={[styles.reactionPill, active && styles.reactionPillActive]}
-                  >
-                    <Ionicons
-                      name={meta.icon as keyof typeof Ionicons.glyphMap}
-                      size={16}
-                      color={active ? colors.white : colors.textMuted}
-                    />
-                    <Text style={[styles.reactionLabel, active && { color: colors.white }]}>{meta.label}</Text>
-                    <Text style={[styles.reactionCount, active && { color: colors.white }]}>{count}</Text>
-                  </Pressable>
-                );
-              })}
+            <View style={styles.sectionHeading}>
+              <View style={styles.sectionIcon}>
+                <Ionicons name="sparkles-outline" size={17} color={colors.primaryBright} />
+              </View>
+              <Text style={styles.sectionLabel}>React Now</Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.reactionsRow}
+            >
+              {availableReactions.map((type) => (
+                <Pressable
+                  key={type}
+                  onPress={() => void onReact(type)}
+                  disabled={busy === `react-${type}`}
+                  style={({ pressed }) => [
+                    styles.emojiReactionOption,
+                    pressed && { transform: [{ scale: 1.08 }] },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${REACTION_LABELS[type].label} reaction`}
+                >
+                    <View
+                      style={[
+                        styles.reactionEmojiCircle,
+                        myReaction === type && styles.reactionEmojiCircleSelected,
+                      ]}
+                    >
+                      <Text style={styles.reactionEmoji}>{REACTION_EMOJI[type]}</Text>
+                      {myReaction === type ? (
+                        <View style={styles.reactionSelectedCheck}>
+                          <Ionicons name="checkmark" size={9} color={colors.white} />
+                        </View>
+                      ) : null}
+                    </View>
+                  <Text style={styles.emojiReactionCount}>
+                    {announcement.reactionCounts[type] ?? 0}
+                  </Text>
+                </Pressable>
+              ))}
             </ScrollView>
           </View>
         ) : null}
 
         {/* Comments */}
         <View style={styles.commentsSection}>
-          <Text style={styles.sectionLabel}>Comments ({announcement.commentCount})</Text>
+          <View style={styles.sectionHeading}>
+            <View style={[styles.sectionIcon, styles.commentsIcon]}>
+              <Ionicons name="chatbubbles-outline" size={17} color={colors.primaryBright} />
+            </View>
+            <Text style={styles.sectionLabel}>Comments</Text>
+            <View style={styles.commentCountBadge}>
+              <Text style={styles.commentCountText}>{announcement.commentCount}</Text>
+            </View>
+          </View>
 
           {commentsEnabled ? (
             <View style={styles.composer}>
@@ -614,8 +721,16 @@ export default function AnnouncementDetailScreen() {
                 onPress={() => void submitComment()}
                 disabled={busy === 'comment' || !newComment.trim()}
                 style={[styles.postBtn, (!newComment.trim() || busy === 'comment') && { opacity: 0.5 }]}
+                accessibilityRole="button"
               >
-                <Text style={styles.postBtnText}>{busy === 'comment' ? 'Posting…' : 'Post'}</Text>
+                {busy === 'comment' ? (
+                  <ActivityIndicator size="small" color={colors.white} />
+                ) : (
+                  <>
+                    <Ionicons name="send" size={14} color={colors.white} />
+                    <Text style={styles.postBtnText}>{editingId ? 'Save edit' : 'Post comment'}</Text>
+                  </>
+                )}
               </Pressable>
             </View>
           ) : (
@@ -648,11 +763,61 @@ export default function AnnouncementDetailScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  fillBackground: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  backgroundScrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(5, 7, 13, 0.72)',
+  },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl },
   errorText: { color: colors.textMuted, fontSize: typography.small.fontSize, textAlign: 'center' },
   backText: { color: colors.primaryBright, fontSize: typography.small.fontSize, fontWeight: '700' },
-  content: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxxl, gap: spacing.md },
-  cover: { width: '100%', height: 190, borderRadius: radius.lg, backgroundColor: colors.surface },
+  content: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxxl, gap: spacing.md },
+  detailHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(82, 171, 255, 0.3)',
+    backgroundColor: 'rgba(11, 20, 35, 0.94)',
+  },
+  backButton: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.05)',
+  },
+  detailHeaderCopy: { flex: 1, gap: 2 },
+  detailHeaderTitle: { color: '#F6FAFF', fontSize: typography.body.fontSize, fontWeight: '800' },
+  detailHeaderSubtitle: { color: '#AFC2D9', fontSize: typography.tiny.fontSize },
+  detailHeaderIcon: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 182, 255, 0.24)',
+    backgroundColor: 'rgba(56, 182, 255, 0.12)',
+  },
+  postCard: {
+    overflow: 'hidden',
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.54)',
+    backgroundColor: 'rgba(10, 18, 31, 0.96)',
+  },
+  postCardBody: { padding: spacing.lg, gap: spacing.md },
+  cover: { width: '100%', aspectRatio: 16 / 9, backgroundColor: colors.surfaceRaised },
   badgeRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   pinBadge: {
     flexDirection: 'row',
@@ -660,6 +825,8 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: 'rgba(255, 182, 72, 0.14)',
     borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.3)',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
   },
@@ -670,18 +837,22 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: colors.accentSoft,
     borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 209, 255, 0.26)',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
   },
   featuredBadgeText: { color: colors.accent, fontSize: 10, fontWeight: '800' },
   categoryBadge: {
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: 'rgba(83, 142, 202, 0.13)',
     borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(110, 166, 225, 0.22)',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
   },
   categoryBadgeText: { color: colors.textMuted, fontSize: 10, fontWeight: '700' },
-  title: { color: colors.text, fontSize: typography.title.fontSize, fontWeight: '800', lineHeight: 30 },
+  title: { color: '#F6FAFF', fontSize: typography.title.fontSize, fontWeight: '800', lineHeight: 32, letterSpacing: 0.1 },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   authorAvatar: {
     width: 36,
@@ -701,13 +872,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(56, 182, 255, 0.4)',
     paddingHorizontal: spacing.md,
-    paddingVertical: 5,
+    paddingVertical: spacing.xs,
+    backgroundColor: 'rgba(56, 182, 255, 0.09)',
   },
   followText: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '700' },
-  description: { color: colors.text, fontSize: typography.body.fontSize, lineHeight: 23 },
+  description: { color: '#CAD6E6', fontSize: typography.body.fontSize, lineHeight: 24 },
   mediaList: { gap: spacing.md },
-  mediaItem: { borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surface },
-  mediaImage: { width: '100%', height: 200 },
+  mediaItem: {
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.28)',
+  },
+  mediaImage: { width: '100%', aspectRatio: 16 / 9 },
   videoBox: {
     width: '100%',
     height: 190,
@@ -725,7 +903,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: 'rgba(255, 182, 72, 0.28)',
     padding: spacing.md,
   },
   linkText: { flex: 1, color: colors.primaryBright, fontSize: typography.small.fontSize, fontWeight: '600' },
@@ -737,30 +915,105 @@ const styles = StyleSheet.create({
     height: 46,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: 'rgba(255, 182, 72, 0.28)',
     backgroundColor: colors.surface,
   },
   actionButtonPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
   actionButtonText: { color: colors.primaryBright, fontSize: typography.small.fontSize, fontWeight: '800' },
-  reactionsBox: { gap: spacing.sm, marginTop: spacing.xs },
-  sectionLabel: { color: colors.text, fontSize: typography.body.fontSize, fontWeight: '800' },
-  reactionsRow: { gap: spacing.sm },
-  reactionPill: {
-    flexDirection: 'row',
+  reactionsBox: {
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+    padding: spacing.md,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.34)',
+    backgroundColor: 'rgba(10, 18, 31, 0.94)',
+  },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  sectionIcon: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 182, 255, 0.24)',
+    backgroundColor: 'rgba(56, 182, 255, 0.12)',
+  },
+  commentsIcon: { backgroundColor: 'rgba(0, 209, 255, 0.1)', borderColor: 'rgba(0, 209, 255, 0.22)' },
+  sectionLabel: { color: '#F2F7FF', fontSize: typography.body.fontSize, fontWeight: '800', flex: 1 },
+  commentCountBadge: {
+    minWidth: 28,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    borderColor: 'rgba(56, 182, 255, 0.24)',
+    backgroundColor: 'rgba(56, 182, 255, 0.1)',
   },
-  reactionPillActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  reactionLabel: { color: colors.textMuted, fontSize: typography.tiny.fontSize, fontWeight: '700' },
-  reactionCount: { color: colors.textFaint, fontSize: typography.tiny.fontSize, fontWeight: '800' },
-  commentsSection: { gap: spacing.sm, marginTop: spacing.md },
-  composer: { gap: spacing.sm, marginTop: spacing.xs },
+  commentCountText: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '800' },
+  reactionsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 2 },
+  emojiReactionOption: {
+    width: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  reactionEmojiCircle: {
+    position: 'relative',
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: 'rgba(116, 145, 180, 0.28)',
+    backgroundColor: 'rgba(19, 30, 48, 0.72)',
+  },
+  reactionEmojiCircleSelected: {
+    backgroundColor: 'rgba(28, 121, 218, 0.36)',
+    borderColor: '#62C2FF',
+    borderWidth: 2,
+    shadowColor: '#38B6FF',
+    shadowOpacity: 0.38,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  reactionSelectedCheck: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#B6E5FF',
+    backgroundColor: '#1477D4',
+  },
+  reactionEmoji: { fontSize: 23, lineHeight: 27 },
+  emojiReactionCount: { color: colors.textFaint, fontSize: 9, fontWeight: '700' },
+  commentsSection: {
+    gap: spacing.md,
+    marginTop: spacing.xs,
+    padding: spacing.lg,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.34)',
+    backgroundColor: 'rgba(9, 17, 30, 0.96)',
+  },
+  composer: {
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.24)',
+    backgroundColor: 'rgba(18, 29, 46, 0.78)',
+  },
   replyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -772,11 +1025,11 @@ const styles = StyleSheet.create({
   },
   replyBannerText: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '700' },
   commentInput: {
-    minHeight: 46,
+    minHeight: 78,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
+    borderColor: 'rgba(104, 142, 188, 0.34)',
+    backgroundColor: 'rgba(7, 13, 23, 0.86)',
     color: colors.text,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
@@ -784,10 +1037,17 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   postBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
     alignSelf: 'flex-end',
-    borderRadius: radius.pill,
+    minHeight: 40,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(153, 217, 255, 0.34)',
     backgroundColor: colors.primary,
-    paddingHorizontal: spacing.xl,
+    paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
   postBtnText: { color: colors.white, fontSize: typography.small.fontSize, fontWeight: '800' },
@@ -795,20 +1055,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    backgroundColor: 'rgba(18, 29, 46, 0.78)',
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
     padding: spacing.md,
   },
   commentsDisabledText: { color: colors.textMuted, fontSize: typography.small.fontSize },
   comment: {
     flexDirection: 'row',
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    gap: spacing.md,
+    backgroundColor: 'rgba(18, 29, 46, 0.82)',
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.22)',
     padding: spacing.md,
     marginTop: spacing.sm,
   },
-  reply: { backgroundColor: colors.surfaceRaised, marginTop: spacing.sm },
+  reply: {
+    backgroundColor: 'rgba(10, 18, 31, 0.92)',
+    borderColor: 'rgba(56, 182, 255, 0.2)',
+    marginTop: spacing.sm,
+  },
   commentAvatar: {
     width: 32,
     height: 32,
@@ -824,14 +1092,20 @@ const styles = StyleSheet.create({
   commentUser: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '800' },
   commentTime: { color: colors.textFaint, fontSize: typography.tiny.fontSize },
   commentBody: { color: colors.text, fontSize: typography.small.fontSize, lineHeight: 19, marginTop: 4 },
-  commentActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
-  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  commentActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.md, marginTop: spacing.md },
+  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 28 },
   actionText: { color: colors.textFaint, fontSize: typography.tiny.fontSize, fontWeight: '600' },
   actionPrimary: { color: colors.primaryBright, fontSize: typography.small.fontSize, fontWeight: '800' },
   actionMuted: { color: colors.textMuted, fontSize: typography.small.fontSize, fontWeight: '600' },
   editBox: { gap: spacing.sm, marginTop: spacing.sm },
   editActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.lg },
-  repliesBox: { marginTop: spacing.xs, paddingLeft: spacing.xs },
+  repliesBox: {
+    marginTop: spacing.sm,
+    marginLeft: -spacing.sm,
+    paddingLeft: spacing.sm,
+    borderLeftWidth: 2,
+    borderLeftColor: 'rgba(56, 182, 255, 0.32)',
+  },
   noReplies: { color: colors.textFaint, fontSize: typography.tiny.fontSize, paddingVertical: spacing.sm },
   noComments: { color: colors.textFaint, fontSize: typography.small.fontSize, paddingVertical: spacing.md },
   loadMore: {

@@ -103,6 +103,13 @@ export interface CommunitySettings {
   commentRateLimitPerMinute: number;
 }
 
+export interface JoinUsSocialLink {
+  id: string;
+  label: string;
+  handle: string;
+  url: string;
+}
+
 export interface AdminNotification {
   id: string;
   title: string;

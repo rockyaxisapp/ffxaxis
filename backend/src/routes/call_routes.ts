@@ -6,6 +6,7 @@ import { requireSession } from '../middleware/auth.js';
 import { CallActionSchema, StartCallSchema } from '../schemas/chat_schemas.js';
 import {
   createCallSession,
+  getActiveGroupCall,
   getCallSession,
   getChatUser,
   getGroup,
@@ -58,6 +59,20 @@ callRouter.post(
     }
 
     res.status(201).json({ ok: true, data: { call, token } });
+  }),
+);
+
+/** GET /api/calls/conversations/:conversationId/active — discover an ongoing group call. */
+callRouter.get(
+  '/conversations/:conversationId/active',
+  asyncHandler(async (req, res) => {
+    const conversationId = req.params.conversationId ?? '';
+    const member = await getMember(conversationId, uid(req));
+    if (!member) throw new ApiError(403, 'not_a_member', 'You are not a member of this conversation');
+    res.json({
+      ok: true,
+      data: { call: await getActiveGroupCall(conversationId) },
+    });
   }),
 );
 
@@ -122,8 +137,7 @@ callRouter.post(
       await firestore()
         .collection('callSessions')
         .doc(callId)
-        .update({ participantIds: FieldValue.arrayUnion(userId) })
-        .catch(() => undefined);
+        .update({ participantIds: FieldValue.arrayUnion(userId) });
     }
 
     res.json({ ok: true, data: { call, token } });

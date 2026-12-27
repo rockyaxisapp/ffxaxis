@@ -1,8 +1,16 @@
-import type { EditableProfileFields, UserProfile } from '../types/user';
+import type {
+  EditableProfileFields,
+  NearbyPlayerResult,
+  PlayerSearchResult,
+  PublicPlayerProfile,
+  UserProfile,
+} from '../types/user';
 import type { RegisterInput } from '../types/auth';
 import {
   ApiClientError,
   apiRequest,
+  getApiBaseUrl,
+  getSessionToken,
   getSessionUser,
   updateStoredUser,
 } from './apiClient';
@@ -13,6 +21,14 @@ interface UserProfileResponse {
     updatedAt: string | null;
   };
 }
+
+export interface PrivateLocationStatus {
+  enabled: boolean;
+  accuracyMeters: number | null;
+  updatedAt: string | null;
+}
+
+export const NEARBY_PLAYER_RADIUS_KM = 10;
 
 function toDate(value: string | null): Date | null {
   if (!value) return null;
@@ -121,6 +137,67 @@ export async function updateEditableProfile(
   }
 }
 
+/** Reads the signed-in user's location-sharing status without returning coordinates. */
+export async function getPrivateLocationStatus(): Promise<PrivateLocationStatus> {
+  const response = await apiRequest<{ location: PrivateLocationStatus }>('/api/me/location');
+  return response.location;
+}
+
+/** Saves exact coordinates through the authenticated, private location endpoint. */
+export async function savePrivatePlayerLocation(location: {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+}): Promise<PrivateLocationStatus> {
+  const response = await apiRequest<{ location: PrivateLocationStatus }>('/api/me/location', {
+    method: 'POST',
+    body: location,
+  });
+  return response.location;
+}
+
+/** Removes the signed-in user's private location record. */
+export async function removePrivatePlayerLocation(): Promise<void> {
+  await apiRequest<{ removed: boolean }>('/api/me/location', { method: 'DELETE' });
+}
+
+export interface NearbyPlayerPage {
+  players: NearbyPlayerResult[];
+  nextCursor: string | null;
+}
+
+/** Returns opt-in players within the fixed 10 km radius; never returns coordinates. */
+export async function findNearbyPlayers(cursor?: string): Promise<NearbyPlayerPage> {
+  const cursorParam = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return apiRequest<NearbyPlayerPage>(`/api/players/nearby${cursorParam}`);
+}
+
+/**
+ * Low-read player search (username, game UID, IGN, real name).
+ * Backed by indexed queries on `playerSearch` with cursor-based pages.
+ */
+export interface PlayerSearchPage {
+  players: PlayerSearchResult[];
+  nextCursor: string | null;
+}
+
+export async function searchPlayers(query: string, cursor?: string): Promise<PlayerSearchPage> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return { players: [], nextCursor: null };
+  const cursorParam = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
+  return apiRequest<PlayerSearchPage>(
+    `/api/players/search?q=${encodeURIComponent(trimmed)}${cursorParam}`,
+  );
+}
+
+/** Public profile of another player (no email/contact/address/device details). */
+export async function getPublicPlayerProfile(uid: string): Promise<PublicPlayerProfile> {
+  const response = await apiRequest<{ player: PublicPlayerProfile }>(
+    `/api/players/${encodeURIComponent(uid)}`,
+  );
+  return response.player;
+}
+
 /** Stores a push token on the authenticated profile through the backend. */
 export async function addDeviceToken(token: string): Promise<void> {
   await apiRequest<{ saved: boolean }>('/api/me/device-token', {
@@ -135,4 +212,55 @@ export async function createGoogleUserProfile(): Promise<UserProfile> {
     method: 'POST',
   });
   return mapProfile(response.user);
+}
+
+/**
+ * Uploads a profile picture to the backend (Cloudinary or local fallback) and
+ * returns the public URL. Uses XMLHttpRequest for file:// parts on RN.
+ */
+export async function uploadProfileAvatar(file: { uri: string; name: string; type: string }): Promise<string> {
+  const token = getSessionToken();
+  if (!token) throw new Error('Please sign in to continue.');
+
+  return new Promise<string>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${getApiBaseUrl()}/api/me/avatar`);
+    xhr.timeout = 60_000;
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Accept', 'application/json');
+
+    xhr.onload = () => {
+      let payload: {
+        ok?: boolean;
+        data?: { url?: unknown };
+        error?: { message?: string };
+      } | null = null;
+      try {
+        payload = JSON.parse(xhr.responseText);
+      } catch {
+        payload = null;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && payload?.ok) {
+        const url = typeof payload.data?.url === 'string' ? payload.data.url.trim() : '';
+        if (!/^https?:\/\/\S+$/i.test(url)) {
+          reject(new Error('The server did not return a valid image URL.'));
+          return;
+        }
+        resolve(url);
+        return;
+      }
+      reject(new Error(
+        payload && payload.ok === false
+          ? payload.error?.message ?? `Photo upload failed (HTTP ${xhr.status}).`
+          : `Photo upload failed (HTTP ${xhr.status}).`,
+      ));
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading your photo. Check your connection and try again.'));
+    xhr.ontimeout = () => reject(new Error('Photo upload timed out. Check your connection and try again.'));
+
+    const form = new FormData();
+    form.append('file', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+    xhr.send(form);
+  });
 }

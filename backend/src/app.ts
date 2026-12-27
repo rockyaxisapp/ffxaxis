@@ -15,6 +15,10 @@ import { communityAdminRouter } from './routes/community_admin_routes.js';
 import { chatRouter } from './routes/chat_routes.js';
 import { chatAdminRouter } from './routes/chat_admin_routes.js';
 import { callRouter } from './routes/call_routes.js';
+import { teammateRouter } from './routes/teammate_routes.js';
+import { supportRouter } from './routes/support_routes.js';
+import { supportAdminRouter } from './routes/support_admin_routes.js';
+import { feedRouter } from './routes/feed_routes.js';
 
 /**
  * Builds the Express application. Kept separate from the server entrypoint
@@ -88,7 +92,11 @@ export function createApp(): Express {
   app.use('/api/admin/community', communityAdminRouter);
   app.use('/api/chats', chatRouter);
   app.use('/api/calls', callRouter);
+  app.use('/api/teammates', teammateRouter);
   app.use('/api/admin/chats', chatAdminRouter);
+  app.use('/api/support', supportRouter);
+  app.use('/api/feed', feedRouter);
+  app.use('/api/admin/support', supportAdminRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api', userRouter);
 

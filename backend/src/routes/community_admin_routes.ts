@@ -11,6 +11,7 @@ import {
   CommunityCategoryInputSchema,
   CommunityCategoryPatchSchema,
   CommunitySettingsSchema,
+  JoinUsLinksSchema,
   CreatorAdminInputSchema,
   CreatorPatchSchema,
   NotificationSendSchema,
@@ -29,6 +30,7 @@ import {
   getAnalytics,
   getAnnouncement,
   getCommunitySettings,
+  getJoinUsLinks,
   getCreator,
   hideComment,
   listAdminComments,
@@ -46,6 +48,7 @@ import {
   updateAnnouncement,
   updateCategory,
   updateCommunitySettings,
+  updateJoinUsLinks,
   updateCreator,
   type ActingUser,
 } from '../services/community_service.js';
@@ -460,6 +463,23 @@ communityAdminRouter.patch(
     const settings = await updateCommunitySettings(patch);
     await logCommunityActivity(actor(req), 'community.settings.update', 'global', { ...patch });
     res.json({ ok: true, data: { settings } });
+  }),
+);
+
+communityAdminRouter.get(
+  '/join-us-links',
+  asyncHandler(async (_req, res) => {
+    res.json({ ok: true, data: { links: await getJoinUsLinks() } });
+  }),
+);
+
+communityAdminRouter.patch(
+  '/join-us-links',
+  asyncHandler(async (req, res) => {
+    const links = JoinUsLinksSchema.parse(req.body);
+    const updated = await updateJoinUsLinks(links);
+    await logCommunityActivity(actor(req), 'community.join_us_links.update', 'global');
+    res.json({ ok: true, data: { links: updated } });
   }),
 );
 

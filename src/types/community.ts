@@ -39,6 +39,7 @@ export interface Announcement {
   views: number;
   commentCount: number;
   reactionCounts: Record<string, number>;
+  myReaction?: ReactionType | null;
   createdAt: string | null;
   publishedAt: string | null;
   updatedAt: string | null;
@@ -94,6 +95,13 @@ export interface CommunitySettings {
   notificationsEnabled: boolean;
   allowedReactionTypes: ReactionType[];
   commentRateLimitPerMinute: number;
+}
+
+export interface JoinUsSocialLink {
+  id: string;
+  label: string;
+  handle: string;
+  url: string;
 }
 
 export interface NotificationPreferences {

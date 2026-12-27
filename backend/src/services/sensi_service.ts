@@ -103,7 +103,7 @@ export interface StoreProduct {
   price: number;
   currency: string;
   coverImageUrl: string;
-  previewImageUrls: string[];
+  previewVideoUrl: string;
   downloadUrl: string;
   purchaseUrl: string;
   compatibility: string;
@@ -608,9 +608,7 @@ function mapProduct(id: string, data: Record<string, unknown>): StoreProduct {
     price: asNumber(data.price, 0),
     currency: String(data.currency ?? 'INR'),
     coverImageUrl: String(data.coverImageUrl ?? ''),
-    previewImageUrls: Array.isArray(data.previewImageUrls)
-      ? data.previewImageUrls.filter((v): v is string => typeof v === 'string')
-      : [],
+    previewVideoUrl: String(data.previewVideoUrl ?? ''),
     downloadUrl: String(data.downloadUrl ?? ''),
     purchaseUrl: String(data.purchaseUrl ?? ''),
     compatibility: String(data.compatibility ?? ''),

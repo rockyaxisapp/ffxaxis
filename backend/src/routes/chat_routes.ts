@@ -597,12 +597,11 @@ chatRouter.post(
           {
             folder,
             resource_type: resourceType,
-            // Original audio is not transcoded; keep the raw file for voice notes.
-            ...(mime.startsWith('audio/') ? { format: 'mp4' } : {}),
           },
           (error, result) => {
             if (error || !result) {
-              reject(new ApiError(502, 'upload_failed', 'Upload failed'));
+              console.warn('[chat upload] cloudinary error', error?.message ?? 'no result');
+              reject(new ApiError(502, 'upload_failed', error?.message ? `Upload failed: ${error.message}` : 'Upload failed'));
               return;
             }
             resolve({

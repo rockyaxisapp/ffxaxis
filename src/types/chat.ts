@@ -30,6 +30,7 @@ export interface ChatMessage {
   id: string;
   conversationId: string;
   senderId: string;
+  senderAvatar: string;
   type: 'text' | 'image' | 'video' | 'file' | 'audio' | 'system';
   text: string;
   attachment: MessageAttachment | null;

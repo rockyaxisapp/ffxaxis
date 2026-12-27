@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import { apiRequest, uploadImage } from '@/lib/api';
+import { apiRequest, uploadImage, uploadMedia } from '@/lib/api';
 import { AdminShell, Notice, PageHeader } from '@/lib/components';
 import type { StoreProduct } from '@/lib/types';
 
@@ -23,7 +23,7 @@ interface ProductForm {
   price: string;
   currency: string;
   coverImageUrl: string;
-  previewImageUrls: string;
+  previewVideoUrl: string;
   downloadUrl: string;
   purchaseUrl: string;
   compatibility: string;
@@ -42,7 +42,7 @@ const EMPTY_FORM: ProductForm = {
   price: '0',
   currency: 'INR',
   coverImageUrl: '',
-  previewImageUrls: '',
+  previewVideoUrl: '',
   downloadUrl: '',
   purchaseUrl: '',
   compatibility: '',
@@ -91,7 +91,7 @@ export default function StorePage() {
       price: String(product.price),
       currency: product.currency,
       coverImageUrl: product.coverImageUrl,
-      previewImageUrls: product.previewImageUrls.join(', '),
+      previewVideoUrl: product.previewVideoUrl,
       downloadUrl: product.downloadUrl,
       purchaseUrl: product.purchaseUrl,
       compatibility: product.compatibility,
@@ -113,10 +113,7 @@ export default function StorePage() {
     price: Number(form.price) || 0,
     currency: form.currency,
     coverImageUrl: form.coverImageUrl,
-    previewImageUrls: form.previewImageUrls
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
+    previewVideoUrl: form.previewVideoUrl,
     downloadUrl: form.downloadUrl,
     purchaseUrl: form.purchaseUrl,
     compatibility: form.compatibility,
@@ -167,17 +164,14 @@ export default function StorePage() {
     }
   };
 
-  const uploadPreview = async (file: File | null) => {
+  const uploadVideoPreview = async (file: File | null) => {
     if (!file) return;
     setUploading(true);
     setError(null);
     try {
-      const result = await uploadImage(file);
-      setForm((f) => ({
-        ...f,
-        previewImageUrls: [f.previewImageUrls, result.url].filter(Boolean).join(', '),
-      }));
-      setNotice('Preview image uploaded to Cloudinary');
+      const result = await uploadMedia(file);
+      setForm((f) => ({ ...f, previewVideoUrl: result.url }));
+      setNotice('Preview video uploaded to Cloudinary');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -288,15 +282,19 @@ export default function StorePage() {
               {uploading ? <span className="text-xs text-slate-400">Uploading…</span> : null}
             </div>
             {form.coverImageUrl ? (
-              <img src={form.coverImageUrl} alt="Cover preview" className="mt-2 h-24 rounded-lg object-cover" />
+              <img src={form.coverImageUrl} alt="Cover preview" className="mt-2 aspect-video w-full rounded-lg object-cover" />
             ) : null}
           </div>
           <div>
-            <label className="label">Preview image URLs (comma separated)</label>
-            <input className="input" value={form.previewImageUrls} onChange={(e) => setForm({ ...form, previewImageUrls: e.target.value })} />
+            <label className="label">Preview video URL</label>
+            <input className="input" value={form.previewVideoUrl} onChange={(e) => setForm({ ...form, previewVideoUrl: e.target.value })} placeholder="https://res.cloudinary.com/…" />
             <div className="mt-2 flex items-center gap-2">
-              <input type="file" accept="image/*" className="text-xs text-slate-400" onChange={(e) => void uploadPreview(e.target.files?.[0] ?? null)} />
+              <input type="file" accept="video/*" className="text-xs text-slate-400" onChange={(e) => void uploadVideoPreview(e.target.files?.[0] ?? null)} />
+              {uploading ? <span className="text-xs text-slate-400">Uploading…</span> : null}
             </div>
+            {form.previewVideoUrl ? (
+              <video src={form.previewVideoUrl} controls className="mt-2 max-h-40 w-full rounded-lg" />
+            ) : null}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -351,9 +349,9 @@ export default function StorePage() {
           {products.map((product) => (
             <div key={product.id} className="card flex gap-4">
               {product.coverImageUrl ? (
-                <img src={product.coverImageUrl} alt="" className="h-20 w-20 rounded-lg object-cover" />
+                <img src={product.coverImageUrl} alt="" className="aspect-video w-36 rounded-lg object-cover" />
               ) : (
-                <div className="flex h-20 w-20 items-center justify-center rounded-lg bg-raised text-2xl">
+                <div className="flex aspect-video w-36 shrink-0 items-center justify-center rounded-lg bg-raised text-2xl">
                   {product.tier === 'premium' ? '💎' : '🎮'}
                 </div>
               )}
@@ -361,7 +359,7 @@ export default function StorePage() {
                 <div className="flex items-center gap-2">
                   <div className="truncate font-bold">{product.title}</div>
                   <span className={`badge ${product.tier === 'premium' ? 'bg-accent/10 text-accent' : 'bg-success/10 text-success'}`}>
-                    {product.tier === 'premium' ? `₹${product.price}` : 'FREE'}
+                    {product.tier === 'premium' ? `Rs. ${product.price}` : 'FREE'}
                   </span>
                   <span className={`badge ${product.isPublished ? 'bg-success/10 text-success' : 'bg-slate-600/30 text-slate-400'}`}>
                     {product.isPublished ? 'Published' : 'Hidden'}

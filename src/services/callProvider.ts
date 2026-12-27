@@ -1,4 +1,5 @@
 import { Platform, PermissionsAndroid } from 'react-native';
+import type { VideoTrack } from 'livekit-client';
 
 /**
  * Calling provider abstraction.
@@ -24,9 +25,18 @@ export type ConnectionQuality = 'excellent' | 'good' | 'poor' | 'unknown';
 
 export interface CallProviderEvents {
   onParticipants: (count: number) => void;
+  onVideoTracks?: (tracks: CallVideoTrack[]) => void;
   onActiveSpeaker?: (identity: string | null) => void;
   onConnectionQuality?: (quality: ConnectionQuality) => void;
   onDisconnected?: (reason?: string) => void;
+}
+
+export interface CallVideoTrack {
+  participantId: string;
+  participantName: string;
+  source: 'camera' | 'screen_share';
+  isLocal: boolean;
+  track: VideoTrack;
 }
 
 export interface CallProviderHandle {
@@ -37,6 +47,7 @@ export interface CallProviderHandle {
   startScreenShare: () => Promise<void>;
   stopScreenShare: () => Promise<void>;
   isScreenSharing: () => boolean;
+  getVideoTracks: () => CallVideoTrack[];
   disconnect: () => Promise<void>;
 }
 
@@ -82,6 +93,41 @@ export async function joinCall(
   });
 
   let screenSharing = false;
+  let cameraEnabled = options.kind === 'video' || options.startCameraOn;
+  let cameraBeforeShare = false;
+
+  const getVideoTracks = (): CallVideoTrack[] => {
+    const participants = [
+      {
+        participant: room.localParticipant,
+        isLocal: true,
+        publications: Array.from(room.localParticipant.trackPublications.values()),
+      },
+      ...Array.from(room.remoteParticipants.values()).map((participant) => ({
+        participant,
+        isLocal: false,
+        publications: Array.from(participant.trackPublications.values()),
+      })),
+    ];
+
+    return participants.flatMap(({ participant, isLocal, publications }) =>
+      publications.flatMap((publication) => {
+        const track = publication.videoTrack;
+        if (!track || (publication.source !== lk.Track.Source.Camera &&
+          publication.source !== lk.Track.Source.ScreenShare)) {
+          return [];
+        }
+        return [{
+          participantId: participant.identity,
+          participantName: participant.name || participant.identity,
+          source: publication.source === lk.Track.Source.ScreenShare ? 'screen_share' as const : 'camera' as const,
+          isLocal,
+          track,
+        }];
+      }),
+    );
+  };
+  const publishVideoTracks = () => events.onVideoTracks?.(getVideoTracks());
 
   const normalizeQuality = (quality: string | undefined): ConnectionQuality => {
     if (quality === 'excellent' || quality === 'good' || quality === 'poor') return quality;
@@ -90,10 +136,18 @@ export async function joinCall(
 
   room.on(lk.RoomEvent.ParticipantConnected, () => {
     events.onParticipants(room.remoteParticipants.size + 1);
+    publishVideoTracks();
   });
   room.on(lk.RoomEvent.ParticipantDisconnected, () => {
     events.onParticipants(room.remoteParticipants.size + 1);
+    publishVideoTracks();
   });
+  room.on(lk.RoomEvent.TrackSubscribed, publishVideoTracks);
+  room.on(lk.RoomEvent.TrackUnsubscribed, publishVideoTracks);
+  room.on(lk.RoomEvent.LocalTrackPublished, publishVideoTracks);
+  room.on(lk.RoomEvent.LocalTrackUnpublished, publishVideoTracks);
+  room.on(lk.RoomEvent.TrackMuted, publishVideoTracks);
+  room.on(lk.RoomEvent.TrackUnmuted, publishVideoTracks);
   room.on(lk.RoomEvent.ActiveSpeakersChanged, (speakers: { identity?: string }[]) => {
     events.onActiveSpeaker?.(speakers?.[0]?.identity ?? null);
   });
@@ -112,6 +166,7 @@ export async function joinCall(
   if (options.kind === 'video' || options.startCameraOn) {
     await localParticipant.setCameraEnabled(true);
   }
+  publishVideoTracks();
 
   // Prefer routing audio to the speaker for video calls.
   try {
@@ -125,7 +180,9 @@ export async function joinCall(
       await localParticipant.setMicrophoneEnabled(enabled);
     },
     async setCameraEnabled(enabled) {
+      cameraEnabled = enabled;
       await localParticipant.setCameraEnabled(enabled);
+      publishVideoTracks();
     },
     async setSpeakerEnabled(enabled) {
       // LiveKit RN's AudioSession exposes a list of outputs (speaker, earpiece,
@@ -146,14 +203,44 @@ export async function joinCall(
       if (videoTrack?.switchCamera) await videoTrack.switchCamera();
     },
     async startScreenShare() {
+      // LiveKit RN exposes the Android MediaProjection screen-capture flow through
+      // navigator.mediaDevices.getDisplayMedia (registered by registerGlobals).
+      const devices = (globalThis as { navigator?: { mediaDevices?: { getDisplayMedia?: unknown } } }).navigator
+        ?.mediaDevices;
+      if (!devices || typeof devices.getDisplayMedia !== 'function') {
+        throw new Error('Screen sharing is not supported on this device build.');
+      }
+      const wasCameraOn = cameraEnabled;
       await localParticipant.setScreenShareEnabled(true);
       screenSharing = true;
+      cameraBeforeShare = wasCameraOn || options.kind === 'video';
+      publishVideoTracks();
     },
     async stopScreenShare() {
       await localParticipant.setScreenShareEnabled(false).catch(() => undefined);
       screenSharing = false;
+      publishVideoTracks();
+      // On Android, enabling screen share pauses/replaces the camera track. After
+      // stopping, restore the camera if it was on before sharing so the call
+      // continues with video instead of leaving the camera broken.
+      if (cameraBeforeShare) {
+        try {
+          await localParticipant.setCameraEnabled(true);
+          cameraEnabled = true;
+        } catch {
+          try {
+            // Recover from a half-closed publish state by re-publishing the track.
+            const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track;
+            if (cameraTrack) await localParticipant.publishTrack(cameraTrack).catch(() => undefined);
+          } catch {
+            // Best effort.
+          }
+        }
+      }
+      cameraBeforeShare = false;
     },
     isScreenSharing: () => screenSharing,
+    getVideoTracks,
     async disconnect() {
       try {
         if (screenSharing) await localParticipant.setScreenShareEnabled(false).catch(() => undefined);

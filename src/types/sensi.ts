@@ -50,7 +50,7 @@ export interface StoreProduct {
   price: number;
   currency: string;
   coverImageUrl: string;
-  previewImageUrls: string[];
+  previewVideoUrl: string;
   downloadUrl: string;
   purchaseUrl: string;
   compatibility: string;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 
-import { CreateUserProfileSchema } from '../src/schemas/auth_schemas.js';
+import { CreateUserProfileSchema, PreciseLocationSchema } from '../src/schemas/auth_schemas.js';
 
 process.env.JWT_SECRET = 'test-session-secret-long-enough-for-validation';
 process.env.NODE_ENV = 'test';
@@ -39,6 +39,27 @@ test('profile input is validated before it reaches Admin SDK services', () => {
   assert.equal(suppliedUserId.success, false);
 });
 
+test('private location input accepts valid coordinates and rejects out-of-range values', () => {
+  assert.equal(PreciseLocationSchema.safeParse({
+    latitude: 28.6139,
+    longitude: 77.209,
+    accuracyMeters: 8,
+  }).success, true);
+
+  assert.equal(PreciseLocationSchema.safeParse({
+    latitude: 91,
+    longitude: 77.209,
+    accuracyMeters: 8,
+  }).success, false);
+
+  assert.equal(PreciseLocationSchema.safeParse({
+    latitude: 28.6139,
+    longitude: 77.209,
+    accuracyMeters: 8,
+    uid: 'client-selected-user',
+  }).success, false);
+});
+
 test('profile read and write routes reject requests without a backend session', async (t) => {
   const server = createApp().listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -60,6 +81,17 @@ test('profile read and write routes reject requests without a backend session', 
     ['/api/me/google-profile', { method: 'POST' }],
     ['/api/me', { method: 'PATCH', body: '{}' }],
     ['/api/me/device-token', { method: 'POST', body: '{}' }],
+    ['/api/me/location'],
+    ['/api/me/location', { method: 'POST', body: '{}' }],
+    ['/api/me/location', { method: 'DELETE' }],
+    ['/api/players/search?q=player'],
+    ['/api/players/nearby'],
+    ['/api/teammates'],
+    ['/api/teammates/mine'],
+    ['/api/teammates?search=player'],
+    ['/api/teammates/request-id', { method: 'PATCH', body: '{}' }],
+    ['/api/teammates/request-id', { method: 'DELETE' }],
+    ['/api/teammates', { method: 'POST', body: '{}' }],
   ];
 
   for (const [path, init] of requests) {

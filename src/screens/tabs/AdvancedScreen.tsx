@@ -1,73 +1,178 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Card } from '../../components/ui';
 import { TabPage } from '../../components/PlaceholderScreen';
 import { useAuth } from '../../hooks/useAuth';
 import { colors, radius, spacing, typography } from '../../theme/tokens';
+import type { MainStackParamList } from '../../navigation/types';
 
-const SHORTCUTS: { icon: keyof typeof Ionicons.glyphMap; label: string }[] = [
-  { icon: 'search-outline', label: 'Search Players' },
-  { icon: 'location-outline', label: 'Nearby Players' },
-  { icon: 'person-outline', label: 'Player Profiles' },
-  { icon: 'color-palette-outline', label: 'Custom HUD' },
-  { icon: 'shield-outline', label: 'Find Guild' },
-  { icon: 'people-outline', label: 'Find Teammates' },
-  { icon: 'storefront-outline', label: 'Marketplace' },
-  { icon: 'game-controller-outline', label: 'Open Free Fire' },
-  { icon: 'share-social-outline', label: 'Join Us' },
-  { icon: 'settings-outline', label: 'App Settings' },
-  { icon: 'help-circle-outline', label: 'Help & Support' },
+type Nav = NativeStackNavigationProp<MainStackParamList>;
+type Shortcut = { icon: keyof typeof Ionicons.glyphMap; label: string; route?: keyof MainStackParamList };
+type ShortcutGroup = {
+  title: string;
+  accent: string;
+  iconSurface: string;
+  cardSurface: string;
+  cardBorder: string;
+  items: Shortcut[];
+};
+
+const SHORTCUT_GROUPS: ShortcutGroup[] = [
+  {
+    title: 'Players',
+    accent: colors.primaryBright,
+    iconSurface: 'rgba(56, 182, 255, 0.14)',
+    cardSurface: 'rgba(15, 27, 43, 0.94)',
+    cardBorder: 'rgba(56, 182, 255, 0.24)',
+    items: [
+      { icon: 'search-outline', label: 'Search Players', route: 'SearchPlayers' },
+      { icon: 'location-outline', label: 'Nearby Players', route: 'NearbyPlayers' },
+      { icon: 'person-outline', label: 'Your Profile', route: 'PublicProfile' },
+      { icon: 'people-outline', label: 'Find Teammates', route: 'FindTeammates' },
+    ],
+  },
+  {
+    title: 'More',
+    accent: colors.authPurple,
+    iconSurface: 'rgba(168, 85, 247, 0.15)',
+    cardSurface: 'rgba(27, 20, 39, 0.94)',
+    cardBorder: 'rgba(168, 85, 247, 0.25)',
+    items: [
+      { icon: 'color-palette-outline', label: 'Custom HUD', route: 'CustomHud' },
+      { icon: 'newspaper-outline', label: 'Posts Feed', route: 'PostsFeed' },
+      { icon: 'share-social-outline', label: 'Join Us', route: 'JoinUs' },
+      { icon: 'settings-outline', label: 'App Settings', route: 'AppSettings' },
+      { icon: 'help-circle-outline', label: 'Help & Support', route: 'Support' },
+    ],
+  },
 ];
 
-/** Tab 5 — Advanced (expandable hub of modules). */
+/** Tab 5 — Advanced (profile hub + module shortcuts). */
 export default function AdvancedScreen() {
-  const { profile } = useAuth();
+  const navigation = useNavigation<Nav>();
+  const { profile, signOut } = useAuth();
+  const isComplete = profile?.profileCompleted === true;
 
   return (
-    <TabPage title="Advanced" subtitle="Tools, profiles and more">
+    <TabPage
+      title="Advanced"
+      subtitle="Your gaming hub"
+      showSignOut={false}
+      leadingIcon="settings-outline"
+      brandedHeader
+    >
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Card style={styles.profileCard}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {(profile?.realName || profile?.username || '?').charAt(0).toUpperCase()}
-            </Text>
+            {profile?.profileImageUrl ? (
+              <Image source={{ uri: profile.profileImageUrl }} style={styles.avatarImg} />
+            ) : (
+              <Text style={styles.avatarText}>
+                {(profile?.realName || profile?.username || '?').charAt(0).toUpperCase()}
+              </Text>
+            )}
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.name} numberOfLines={1}>
-              {profile?.realName || 'FFx Axis Player'}
+              {profile?.realName || profile?.username || 'FFx Axis Player'}
             </Text>
             <Text style={styles.handle} numberOfLines={1}>
-              @{profile?.username || 'player'} · IGN {profile?.ign || '—'}
+              @{profile?.username || 'player'}
             </Text>
+            <View style={[styles.profileStatus, isComplete ? styles.profileStatusComplete : styles.profileStatusIncomplete]}>
+              <View style={[styles.statusDot, isComplete ? styles.statusDotComplete : styles.statusDotIncomplete]} />
+              <Text style={[styles.profileStatusText, isComplete ? styles.profileStatusTextComplete : styles.profileStatusTextIncomplete]}>
+                {isComplete ? 'Profile complete' : 'Setup needed'}
+              </Text>
+            </View>
           </View>
-          <View style={styles.rolePill}>
-            <Text style={styles.roleText}>{profile?.role ?? 'user'}</Text>
-          </View>
+          <Pressable
+            onPress={() => navigation.navigate('EditProfile')}
+            style={({ pressed }) => [styles.editButton, !isComplete && styles.editButtonSetup, pressed && { opacity: 0.78 }]}
+            accessibilityRole="button"
+            accessibilityLabel={isComplete ? 'Edit profile' : 'Complete profile setup'}
+          >
+            <Ionicons name={isComplete ? 'create-outline' : 'person-add-outline'} size={18} color={isComplete ? colors.primaryBright : colors.warning} />
+            <Text style={[styles.editButtonText, !isComplete && styles.editButtonTextSetup]}>
+              {isComplete ? 'Edit' : 'Setup'}
+            </Text>
+          </Pressable>
         </Card>
 
-        <Text style={styles.sectionTitle}>Explore</Text>
-        <View style={styles.grid}>
-          {SHORTCUTS.map((item) => (
-            <Pressable
-              key={item.label}
-              style={({ pressed }) => [styles.shortcut, pressed && { opacity: 0.7 }]}
-              accessibilityRole="button"
-            >
-              <View style={styles.shortcutIcon}>
-                <Ionicons name={item.icon} size={22} color={colors.primaryBright} />
-              </View>
-              <Text style={styles.shortcutLabel}>{item.label}</Text>
-            </Pressable>
-          ))}
+        <View style={styles.toolsIntro}>
+          <View>
+            <Text style={styles.sectionTitle}>Explore tools</Text>
+            <Text style={styles.sectionSubtitle}>Search players and discover who is nearby.</Text>
+          </View>
+          <View style={styles.comingSoonPill}>
+            <Text style={styles.comingSoonText}>NEARBY LIVE</Text>
+          </View>
         </View>
 
-        <Card style={styles.note}>
-          <Ionicons name="construct-outline" size={18} color={colors.textMuted} />
-          <Text style={styles.noteText}>
-            These modules are UI placeholders. Each one will be built in upcoming phases.
-          </Text>
-        </Card>
+        {SHORTCUT_GROUPS.map((group) => (
+          <View key={group.title} style={styles.group}>
+            <Text style={[styles.groupTitle, { color: group.accent }]}>{group.title}</Text>
+            <Card style={[styles.toolCard, { backgroundColor: group.cardSurface, borderColor: group.cardBorder }]}>
+              {group.items.map((item, index) => {
+                const onPress = () => {
+                  if (item.route === 'SearchPlayers') navigation.navigate('SearchPlayers');
+                  if (item.route === 'NearbyPlayers') navigation.navigate('NearbyPlayers');
+                  if (item.route === 'FindTeammates') navigation.navigate('FindTeammates');
+                  if (item.route === 'CustomHud') navigation.navigate('CustomHud');
+                  if (item.route === 'JoinUs') navigation.navigate('JoinUs');
+                  if (item.route === 'AppSettings') navigation.navigate('AppSettings');
+                  if (item.route === 'PostsFeed') navigation.navigate('PostsFeed');
+                  if (item.route === 'Support') navigation.navigate('Support');
+                  if (item.route === 'PublicProfile' && profile?.uid) {
+                    navigation.navigate('PublicProfile', { uid: profile.uid });
+                  }
+                };
+                return (
+                  <Pressable
+                    key={item.label}
+                    onPress={onPress}
+                    style={({ pressed }) => [
+                      styles.toolRow,
+                      index === group.items.length - 1 && styles.toolRowLast,
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                  >
+                    <View style={[styles.toolIcon, { backgroundColor: group.iconSurface }]}>
+                      <Ionicons name={item.icon} size={18} color={group.accent} />
+                    </View>
+                    <Text style={styles.toolLabel}>{item.label}</Text>
+                    {item.route ? (
+                      <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+                    ) : (
+                      <Text style={styles.soonLabel}>Soon</Text>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </Card>
+          </View>
+        ))}
+
+        <View style={styles.accountFooter}>
+          <Text style={styles.accountLabel}>ACCOUNT</Text>
+          <Pressable
+            onPress={() => void signOut()}
+            style={({ pressed }) => [styles.signOutButton, pressed && { opacity: 0.78 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Sign out"
+          >
+            <View style={styles.signOutIcon}>
+              <Ionicons name="log-out-outline" size={19} color={colors.danger} />
+            </View>
+            <Text style={styles.signOutText}>Sign out</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+          </Pressable>
+        </View>
       </ScrollView>
     </TabPage>
   );
@@ -76,58 +181,136 @@ export default function AdvancedScreen() {
 const styles = StyleSheet.create({
   content: {
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.md,
     paddingBottom: spacing.xxl,
-    gap: spacing.lg,
+    gap: spacing.md,
   },
-  profileCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.lg },
+  profileCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.xl,
+    borderColor: 'rgba(56, 182, 255, 0.25)',
+    backgroundColor: 'rgba(13, 19, 31, 0.94)',
+  },
   avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 54,
+    height: 54,
+    borderRadius: 18,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImg: { width: 54, height: 54 },
+  avatarText: { color: colors.primaryBright, fontSize: 19, fontWeight: '800' },
+  name: { color: colors.text, fontSize: typography.small.fontSize, fontWeight: '800' },
+  handle: { color: colors.textMuted, fontSize: typography.tiny.fontSize, marginTop: 1 },
+  profileStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 5,
+    alignSelf: 'flex-start',
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  profileStatusComplete: { backgroundColor: 'rgba(47, 224, 140, 0.1)' },
+  profileStatusIncomplete: { backgroundColor: 'rgba(255, 182, 72, 0.12)' },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusDotComplete: { backgroundColor: colors.success },
+  statusDotIncomplete: { backgroundColor: colors.warning },
+  profileStatusText: { fontSize: 10, fontWeight: '700' },
+  profileStatusTextComplete: { color: colors.success },
+  profileStatusTextIncomplete: { color: colors.warning },
+  editButton: {
+    minWidth: 72,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 182, 255, 0.22)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.sm,
+  },
+  editButtonSetup: { backgroundColor: 'rgba(255, 182, 72, 0.12)', borderColor: 'rgba(255, 182, 72, 0.28)' },
+  editButtonText: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '800' },
+  editButtonTextSetup: { color: colors.warning },
+  toolsIntro: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginTop: spacing.xs },
+  sectionTitle: { color: colors.text, fontSize: typography.heading.fontSize, fontWeight: '800' },
+  sectionSubtitle: { color: colors.textMuted, fontSize: typography.tiny.fontSize, marginTop: 2 },
+  comingSoonPill: {
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 5,
+  },
+  comingSoonText: { color: colors.primaryBright, fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
+  group: { gap: spacing.sm },
+  groupTitle: { color: colors.textMuted, fontSize: typography.small.fontSize, fontWeight: '800', paddingLeft: 2 },
+  toolCard: {
+    padding: spacing.sm,
+    borderRadius: radius.lg,
+  },
+  toolRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.surfaceBorder,
+  },
+  toolRowLast: { borderBottomWidth: 0 },
+  toolIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     backgroundColor: colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { color: colors.primaryBright, fontSize: 19, fontWeight: '800' },
-  name: { color: colors.text, fontSize: typography.body.fontSize, fontWeight: '800' },
-  handle: { color: colors.textMuted, fontSize: typography.small.fontSize, marginTop: 2 },
-  rolePill: {
+  toolLabel: { flex: 1, color: colors.text, fontSize: typography.small.fontSize, fontWeight: '600' },
+  soonLabel: {
+    color: colors.textFaint,
+    fontSize: 10,
+    fontWeight: '700',
     backgroundColor: colors.surfaceRaised,
     borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  roleText: { color: colors.textMuted, fontSize: typography.tiny.fontSize, fontWeight: '700' },
-  sectionTitle: { color: colors.text, fontSize: typography.heading.fontSize, fontWeight: '700' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  shortcut: {
-    width: '31%',
-    minWidth: 100,
-    aspectRatio: 0.92,
-    backgroundColor: colors.surface,
+  accountFooter: { gap: spacing.sm, marginTop: spacing.sm },
+  accountLabel: {
+    color: colors.textFaint,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    paddingLeft: 2,
+  },
+  signOutButton: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: 'rgba(255, 77, 106, 0.2)',
+    backgroundColor: 'rgba(255, 77, 106, 0.06)',
+  },
+  signOutIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
-    padding: spacing.sm,
+    backgroundColor: 'rgba(255, 77, 106, 0.12)',
   },
-  shortcutIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shortcutLabel: {
-    color: colors.text,
-    fontSize: typography.tiny.fontSize,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  note: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.lg },
-  noteText: { flex: 1, color: colors.textMuted, fontSize: typography.small.fontSize },
+  signOutText: { flex: 1, color: colors.danger, fontSize: typography.small.fontSize, fontWeight: '700' },
 });

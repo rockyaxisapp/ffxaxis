@@ -15,16 +15,19 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAppDialog } from '../../components/AppDialog';
 import { Card } from '../../components/ui';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { useCommunity } from '../../hooks/useCommunity';
+import { useAuth } from '../../hooks/useAuth';
 import {
   fetchNotificationPreferences,
+  setAnnouncementReaction,
   updateNotificationPreferences,
 } from '../../services/communityService';
 import { colors, radius, spacing, typography } from '../../theme/tokens';
 import type { MainStackParamList } from '../../navigation/types';
-import type { Announcement, NotificationPreferences } from '../../types/community';
+import type { Announcement, NotificationPreferences, ReactionType } from '../../types/community';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -43,67 +46,81 @@ function timeAgo(iso: string | null): string {
   return new Date(then).toLocaleDateString();
 }
 
-function totalReactions(announcement: Announcement): number {
-  return Object.values(announcement.reactionCounts).reduce((sum, n) => sum + (Number(n) || 0), 0);
+function totalReactions(reactionCounts: Record<string, number>): number {
+  return Object.values(reactionCounts).reduce((sum, n) => sum + (Number(n) || 0), 0);
 }
 
 function AnnouncementCard({
   announcement,
   onPress,
   highlighted,
+  reaction,
+  reactionCounts,
+  reactionsEnabled,
+  reacting,
+  currentUid,
+  currentAvatar,
+  onReact,
 }: {
   announcement: Announcement;
   onPress: () => void;
   highlighted?: boolean;
+  reaction: ReactionType | null;
+  reactionCounts: Record<string, number>;
+  reactionsEnabled: boolean;
+  reacting: boolean;
+  currentUid?: string;
+  currentAvatar?: string;
+  onReact: () => void;
 }) {
-  const reactions = totalReactions(announcement);
+  const reactions = totalReactions(reactionCounts);
+  const authorAvatar = announcement.authorId === currentUid
+    ? currentAvatar || announcement.authorAvatar
+    : announcement.authorAvatar;
   return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.card,
-        highlighted && styles.cardHighlighted,
-        pressed && { opacity: 0.85 },
-      ]}
-      accessibilityRole="button"
-    >
-      {announcement.coverImage ? (
-        <Image source={{ uri: announcement.coverImage }} style={styles.cardCover} resizeMode="cover" />
-      ) : null}
+    <View style={[styles.card, highlighted && styles.cardHighlighted]}>
+      <Pressable
+        onPress={onPress}
+        style={({ pressed }) => [pressed && { opacity: 0.84 }]}
+        accessibilityRole="button"
+        accessibilityLabel={`Open notice: ${announcement.title}`}
+      >
+        {announcement.coverImage ? (
+          <Image source={{ uri: announcement.coverImage }} style={styles.cardCover} resizeMode="cover" />
+        ) : null}
 
-      <View style={styles.cardBody}>
-        <View style={styles.badgeRow}>
-          {announcement.isPinned ? (
-            <View style={styles.pinBadge}>
-              <Ionicons name="pin" size={11} color={colors.warning} />
-              <Text style={styles.pinBadgeText}>PINNED</Text>
+        <View style={styles.cardBody}>
+          <View style={styles.badgeRow}>
+            {announcement.isPinned ? (
+              <View style={styles.pinBadge}>
+                <Ionicons name="pin" size={11} color={colors.warning} />
+                <Text style={styles.pinBadgeText}>PINNED</Text>
+              </View>
+            ) : null}
+            {announcement.isFeatured ? (
+              <View style={styles.featuredBadge}>
+                <Ionicons name="star" size={11} color={colors.accent} />
+                <Text style={styles.featuredBadgeText}>FEATURED</Text>
+              </View>
+            ) : null}
+            <View style={styles.categoryBadge}>
+              <Text style={styles.categoryBadgeText} numberOfLines={1}>
+                {announcement.categoryName || announcement.categoryId}
+              </Text>
             </View>
-          ) : null}
-          {announcement.isFeatured ? (
-            <View style={styles.featuredBadge}>
-              <Ionicons name="star" size={11} color={colors.accent} />
-              <Text style={styles.featuredBadgeText}>FEATURED</Text>
-            </View>
-          ) : null}
-          <View style={styles.categoryBadge}>
-            <Text style={styles.categoryBadgeText} numberOfLines={1}>
-              {announcement.categoryName || announcement.categoryId}
-            </Text>
           </View>
-        </View>
 
-        <Text style={styles.cardTitle} numberOfLines={2}>
-          {announcement.title}
-        </Text>
-        <Text style={styles.cardDescription} numberOfLines={3}>
-          {announcement.description}
-        </Text>
+          <Text style={styles.cardTitle} numberOfLines={2}>
+            {announcement.title}
+          </Text>
+          <Text style={styles.cardDescription} numberOfLines={3}>
+            {announcement.description}
+          </Text>
 
-        <View style={styles.cardFooter}>
           <View style={styles.authorRow}>
             <View style={styles.avatar}>
-              {announcement.authorAvatar ? (
-                <Image source={{ uri: announcement.authorAvatar }} style={styles.avatarImage} />
+              {authorAvatar ? (
+                <Image source={{ uri: authorAvatar }} style={styles.avatarImage} />
               ) : (
                 <Ionicons
                   name={announcement.authorRole === 'admin' ? 'shield-checkmark' : 'person'}
@@ -121,28 +138,59 @@ function AnnouncementCard({
             <Text style={styles.dot}>·</Text>
             <Text style={styles.time}>{timeAgo(announcement.publishedAt ?? announcement.createdAt)}</Text>
           </View>
+        </View>
+      </Pressable>
 
-          <View style={styles.statsRow}>
-            <Ionicons name="eye-outline" size={14} color={colors.textFaint} />
-            <Text style={styles.statText}>{announcement.views}</Text>
-            <Ionicons name="chatbubble-outline" size={13} color={colors.textFaint} />
-            <Text style={styles.statText}>{announcement.commentCount}</Text>
-            <Ionicons name="heart-outline" size={14} color={colors.textFaint} />
-            <Text style={styles.statText}>{reactions}</Text>
-          </View>
+      <View style={styles.cardFooter}>
+        <View style={styles.statsRow}>
+          <Ionicons name="eye-outline" size={14} color={colors.textFaint} />
+          <Text style={styles.statText}>{announcement.views}</Text>
+          <Ionicons name="chatbubble-outline" size={13} color={colors.textFaint} />
+          <Text style={styles.statText}>{announcement.commentCount}</Text>
+          <View style={styles.statsSpacer} />
+          {reactionsEnabled ? (
+            <Pressable
+              onPress={onReact}
+              disabled={reacting}
+              style={({ pressed }) => [styles.inlineReaction, pressed && { opacity: 0.7 }]}
+              accessibilityRole="button"
+              accessibilityLabel={reaction === 'love' ? 'Remove heart reaction' : 'React with heart'}
+            >
+              {reacting ? (
+                <ActivityIndicator size="small" color={colors.danger} />
+              ) : (
+                <Ionicons
+                  name={reaction === 'love' ? 'heart' : 'heart-outline'}
+                  size={17}
+                  color={reaction === 'love' ? colors.danger : colors.textMuted}
+                />
+              )}
+              <Text style={[styles.statText, reaction === 'love' && styles.heartCountActive]}>
+                {reactions}
+              </Text>
+            </Pressable>
+          ) : (
+            <>
+              <Ionicons name="heart-outline" size={14} color={colors.textFaint} />
+              <Text style={styles.statText}>{reactions}</Text>
+            </>
+          )}
         </View>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
 export default function CommunityScreen() {
+  const { showDialog } = useAppDialog();
+  const { profile } = useAuth();
   const navigation = useNavigation<Nav>();
   const {
     announcements,
     featured,
     pinned,
     categories,
+    settings,
     loading,
     refreshing,
     loadingMore,
@@ -160,6 +208,37 @@ export default function CommunityScreen() {
   const [seenAt] = useState(() => Date.now());
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [reactionStates, setReactionStates] = useState<
+    Record<string, { myReaction: ReactionType | null; reactionCounts: Record<string, number> }>
+  >({});
+  const [reactingId, setReactingId] = useState<string | null>(null);
+
+  const reactToAnnouncement = useCallback(async (announcement: Announcement) => {
+    if (
+      !announcement.reactionsEnabled ||
+      settings?.reactionsGloballyEnabled === false ||
+      reactingId === announcement.id
+    ) return;
+    const currentReaction =
+      reactionStates[announcement.id]?.myReaction ?? announcement.myReaction ?? null;
+    setReactingId(announcement.id);
+    try {
+      const result = await setAnnouncementReaction(
+        announcement.id,
+        currentReaction === 'love' ? null : 'love',
+      );
+      setReactionStates((prev) => ({ ...prev, [announcement.id]: result }));
+    } catch (err) {
+      showDialog('Reaction failed', err instanceof Error ? err.message : 'Try again');
+    } finally {
+      setReactingId(null);
+    }
+  }, [reactionStates, reactingId, settings?.reactionsGloballyEnabled, showDialog]);
+
+  const handleRefresh = useCallback(() => {
+    setReactionStates({});
+    refresh();
+  }, [refresh]);
 
   const openPrefs = useCallback(async () => {
     setPrefsOpen((open) => !open);
@@ -194,64 +273,75 @@ export default function CommunityScreen() {
     (id: string) => navigation.navigate('AnnouncementDetail', { announcementId: id }),
     [navigation],
   );
+  const renderAnnouncementCard = (item: Announcement, highlighted = false) => {
+    const localReaction = reactionStates[item.id];
+    return (
+      <AnnouncementCard
+        key={item.id}
+        announcement={item}
+        highlighted={highlighted}
+        onPress={() => openAnnouncement(item.id)}
+        reaction={localReaction?.myReaction ?? item.myReaction ?? null}
+        reactionCounts={localReaction?.reactionCounts ?? item.reactionCounts}
+        reactionsEnabled={item.reactionsEnabled && (settings?.reactionsGloballyEnabled ?? true)}
+        reacting={reactingId === item.id}
+        currentUid={profile?.uid}
+        currentAvatar={profile?.profileImageUrl}
+        onReact={() => void reactToAnnouncement(item)}
+      />
+    );
+  };
 
   const pinnedIds = new Set(pinned.map((a) => a.id));
   const latest = announcements.filter((a) => !pinnedIds.has(a.id));
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScreenHeader title="Notice" subtitle="Official notices & announcements" />
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryBright} />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.primaryBright} />
         }
       >
-        {/* Official branding header */}
-        <View style={styles.brandCard}>
-          <View style={styles.brandRow}>
-            <View style={styles.brandIcon}>
-              <Ionicons name="megaphone" size={20} color={colors.white} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.brandTitle}>FFx Axis Official</Text>
-              <Text style={styles.brandSub}>Notices, updates and announcements</Text>
-            </View>
-            <Pressable onPress={() => void openPrefs()} style={styles.notificationBell} accessibilityLabel="Notification preferences">
-              <Ionicons name="notifications-outline" size={19} color={colors.primaryBright} />
-              {hasNew ? <View style={styles.notificationDot} /> : null}
-            </Pressable>
-          </View>
-          <Text style={styles.brandNote}>
-            Only admins and approved creators can publish. Everyone can react and comment when enabled.
-          </Text>
-          {prefsOpen ? (
-            <Card style={styles.prefsCard}>
-              <Text style={styles.prefsTitle}>Notification preferences</Text>
-              {prefs ? (
-                (
-                  [
-                    ['newAnnouncements', 'New announcements'],
-                    ['importantNotices', 'Important notices'],
-                    ['commentReplies', 'Replies to my comments'],
-                    ['commentReactions', 'Reactions to my comments'],
-                    ['adminMessages', 'Admin messages'],
-                  ] as [keyof NotificationPreferences, string][]
-                ).map(([key, label]) => (
-                  <Pressable key={key} onPress={() => void togglePref(key)} style={styles.prefRow}>
-                    <Text style={styles.prefLabel}>{label}</Text>
-                    <View style={[styles.prefToggle, prefs[key] && styles.prefToggleOn]}>
-                      <View style={[styles.prefKnob, prefs[key] && styles.prefKnobOn]} />
-                    </View>
-                  </Pressable>
-                ))
-              ) : (
-                <ActivityIndicator color={colors.primaryBright} />
-              )}
-            </Card>
-          ) : null}
-        </View>
+        <ScreenHeader
+          title="Notice"
+          subtitle="Official notices & announcements"
+          leadingIcon="megaphone"
+          brandedHeader
+          insideScrollView
+          brandedAction={{
+            icon: 'notifications-outline',
+            onPress: () => { void openPrefs(); },
+            accessibilityLabel: 'Notification preferences',
+            showIndicator: hasNew,
+          }}
+        />
+        {prefsOpen ? (
+          <Card style={styles.prefsCard}>
+            <Text style={styles.prefsTitle}>Notification preferences</Text>
+            {prefs ? (
+              (
+                [
+                  ['newAnnouncements', 'New announcements'],
+                  ['importantNotices', 'Important notices'],
+                  ['commentReplies', 'Replies to my comments'],
+                  ['commentReactions', 'Reactions to my comments'],
+                  ['adminMessages', 'Admin messages'],
+                ] as [keyof NotificationPreferences, string][]
+              ).map(([key, label]) => (
+                <Pressable key={key} onPress={() => void togglePref(key)} style={styles.prefRow}>
+                  <Text style={styles.prefLabel}>{label}</Text>
+                  <View style={[styles.prefToggle, prefs[key] && styles.prefToggleOn]}>
+                    <View style={[styles.prefKnob, prefs[key] && styles.prefKnobOn]} />
+                  </View>
+                </Pressable>
+              ))
+            ) : (
+              <ActivityIndicator color={colors.primaryBright} />
+            )}
+          </Card>
+        ) : null}
 
         {/* Search */}
         <View style={styles.searchBox}>
@@ -314,14 +404,7 @@ export default function CommunityScreen() {
         {pinned.length > 0 ? (
           <View>
             <Text style={styles.sectionTitle}>Pinned</Text>
-            {pinned.map((item) => (
-              <AnnouncementCard
-                key={item.id}
-                announcement={item}
-                highlighted
-                onPress={() => openAnnouncement(item.id)}
-              />
-            ))}
+            {pinned.map((item) => renderAnnouncementCard(item, true))}
           </View>
         ) : null}
 
@@ -334,13 +417,7 @@ export default function CommunityScreen() {
                 <Text style={styles.sectionLink}>See all</Text>
               </Pressable>
             </View>
-            {featured.slice(0, 3).map((item) => (
-              <AnnouncementCard
-                key={item.id}
-                announcement={item}
-                onPress={() => openAnnouncement(item.id)}
-              />
-            ))}
+            {featured.slice(0, 3).map((item) => renderAnnouncementCard(item))}
           </View>
         ) : null}
 
@@ -358,9 +435,7 @@ export default function CommunityScreen() {
               </Text>
             </View>
           ) : (
-            latest.map((item) => (
-              <AnnouncementCard key={item.id} announcement={item} onPress={() => openAnnouncement(item.id)} />
-            ))
+            latest.map((item) => renderAnnouncementCard(item))
           )}
         </View>
 
@@ -385,50 +460,11 @@ export default function CommunityScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: 'transparent' },
   content: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.xs,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
     paddingBottom: spacing.xxl,
-    gap: spacing.md,
+    gap: spacing.lg,
   },
-  brandCard: {
-    backgroundColor: 'rgba(30, 144, 255, 0.12)',
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 182, 255, 0.3)',
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  brandIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  brandTitle: { color: colors.text, fontSize: typography.heading.fontSize, fontWeight: '800' },
-  brandSub: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '600' },
-  notificationBell: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  notificationDot: {
-    position: 'absolute',
-    top: 9,
-    right: 10,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.danger,
-  },
-  brandNote: { color: colors.textMuted, fontSize: typography.tiny.fontSize, lineHeight: 16 },
   prefsCard: { gap: spacing.xs, padding: spacing.md, backgroundColor: colors.surface },
   prefsTitle: { color: colors.text, fontSize: typography.small.fontSize, fontWeight: '800', marginBottom: 4 },
   prefRow: {
@@ -459,10 +495,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     height: 48,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
+    borderColor: 'rgba(56, 182, 255, 0.24)',
+    backgroundColor: 'rgba(10, 19, 33, 0.92)',
     paddingHorizontal: spacing.lg,
   },
   searchInput: { flex: 1, color: colors.text, fontSize: typography.small.fontSize },
@@ -470,8 +506,8 @@ const styles = StyleSheet.create({
   chip: {
     borderRadius: radius.pill,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
+    borderColor: 'rgba(93, 122, 161, 0.32)',
+    backgroundColor: 'rgba(11, 19, 33, 0.88)',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
@@ -494,22 +530,28 @@ const styles = StyleSheet.create({
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionTitle: {
     color: colors.text,
-    fontSize: typography.heading.fontSize,
+    fontSize: typography.body.fontSize,
     fontWeight: '800',
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
+    letterSpacing: 0.2,
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
   },
   sectionLink: { color: colors.primaryBright, fontSize: typography.small.fontSize, fontWeight: '700' },
   card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    backgroundColor: 'rgba(10, 18, 31, 0.96)',
+    borderRadius: radius.xl,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    marginBottom: spacing.md,
+    borderColor: 'rgba(56, 182, 255, 0.42)',
+    marginBottom: spacing.lg,
     overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
   },
-  cardHighlighted: { borderColor: 'rgba(255, 182, 72, 0.45)' },
-  cardCover: { width: '100%', height: 150, backgroundColor: colors.surfaceRaised },
+  cardHighlighted: { borderColor: 'rgba(255, 182, 72, 0.54)' },
+  cardCover: { width: '100%', aspectRatio: 16 / 9, backgroundColor: colors.surfaceRaised },
   cardBody: { padding: spacing.lg, gap: spacing.sm },
   badgeRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   pinBadge: {
@@ -518,6 +560,8 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: 'rgba(255, 182, 72, 0.14)',
     borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.28)',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
   },
@@ -528,21 +572,31 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: colors.accentSoft,
     borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 209, 255, 0.24)',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
   },
   featuredBadgeText: { color: colors.accent, fontSize: 10, fontWeight: '800' },
   categoryBadge: {
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: 'rgba(83, 142, 202, 0.13)',
     borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(110, 166, 225, 0.22)',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     maxWidth: 180,
   },
   categoryBadgeText: { color: colors.textMuted, fontSize: 10, fontWeight: '700' },
-  cardTitle: { color: colors.text, fontSize: typography.body.fontSize, fontWeight: '800', lineHeight: 21 },
-  cardDescription: { color: colors.textMuted, fontSize: typography.small.fontSize, lineHeight: 19 },
-  cardFooter: { gap: spacing.sm, marginTop: 2 },
+  cardTitle: { color: '#F3F7FF', fontSize: typography.body.fontSize, fontWeight: '800', lineHeight: 22 },
+  cardDescription: { color: '#B9C8DC', fontSize: typography.small.fontSize, lineHeight: 20 },
+  cardFooter: {
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(151, 174, 207, 0.2)',
+  },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   avatar: {
     width: 24,
@@ -557,7 +611,22 @@ const styles = StyleSheet.create({
   authorName: { color: colors.text, fontSize: typography.tiny.fontSize, fontWeight: '700', maxWidth: 130 },
   dot: { color: colors.textFaint, fontSize: typography.tiny.fontSize },
   time: { color: colors.textFaint, fontSize: typography.tiny.fontSize },
-  statsRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  statsRow: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 2, minHeight: 34 },
+  statsSpacer: { flex: 1 },
+  inlineReaction: {
+    minWidth: 48,
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(104, 132, 168, 0.24)',
+    backgroundColor: 'rgba(17, 27, 44, 0.8)',
+    paddingHorizontal: spacing.sm,
+  },
+  heartCountActive: { color: colors.danger },
   statText: { color: colors.textFaint, fontSize: typography.tiny.fontSize, marginRight: spacing.sm },
   emptyBox: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.sm },
   emptyTitle: { color: colors.text, fontSize: typography.body.fontSize, fontWeight: '800' },

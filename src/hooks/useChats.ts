@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiClientError } from '../services/apiClient';
 import { chatRealtime, type RealtimeEvent } from '../services/chatRealtime';
 import { fetchConversations, markChatRead } from '../services/chatService';
+import { useAuth } from './useAuth';
 import type { CallSession, ChatSettings, ConversationSummary, PresenceState } from '../types/chat';
 
 export type ChatFilter = 'all' | 'unread' | 'groups';
@@ -35,6 +36,7 @@ function describeError(err: unknown): string {
 }
 
 export function useChats(): UseChatsResult {
+  const { profile } = useAuth();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [presence, setPresence] = useState<Record<string, PresenceState>>({});
   const [settings, setSettings] = useState<ChatSettings | null>(null);
@@ -113,7 +115,7 @@ export function useChats(): UseChatsResult {
                   createdAt: message.createdAt,
                 },
                 lastActivityAt: message.createdAt,
-                unreadCount: c.unreadCount + 1,
+                unreadCount: c.unreadCount + (message.senderId === profile?.uid ? 0 : 1),
               }
               : c,
           );
@@ -135,7 +137,7 @@ export function useChats(): UseChatsResult {
       }
     });
     return unsubscribe;
-  }, []);
+  }, [profile?.uid]);
 
   const refresh = useCallback(() => {
     void load(true);

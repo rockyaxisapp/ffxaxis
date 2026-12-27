@@ -30,6 +30,9 @@ interface AuthFieldProps {
   rightIcon?: IoniconName;
   onRightPress?: () => void;
   editable?: boolean;
+  multiline?: boolean;
+  /** Optional small label rendered above the field. */
+  label?: string;
 }
 
 /**
@@ -53,6 +56,8 @@ export function AuthField({
   rightIcon,
   onRightPress,
   editable = true,
+  multiline = false,
+  label,
 }: AuthFieldProps) {
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(secure || toggleSecure);
@@ -62,19 +67,22 @@ export function AuthField({
 
   return (
     <View style={styles.wrap}>
+      {label ? <Text style={styles.label}>{label}</Text> : null}
       <View
         style={[
           styles.box,
           compact && styles.boxCompact,
+          multiline && styles.boxMultiline,
           focused && styles.boxFocused,
           error ? styles.boxErrored : null,
+          !editable && styles.boxDisabled,
         ]}
       >
         <Ionicons
           name={icon}
           size={compact ? 18 : 20}
           color={focused ? colors.authBlue : colors.authLabel}
-          style={styles.icon}
+          style={[styles.icon, multiline && styles.iconMultiline]}
         />
         <View style={[styles.divider, compact && styles.dividerCompact]} />
         <TextInput
@@ -82,7 +90,7 @@ export function AuthField({
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={colors.authPlaceholder}
-          style={[styles.input, compact && styles.inputCompact]}
+          style={[styles.input, compact && styles.inputCompact, multiline && styles.inputMultiline, !editable && { color: colors.authPlaceholder }]}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           secureTextEntry={toggleSecure ? hidden : secure}
@@ -93,6 +101,8 @@ export function AuthField({
           textContentType={textContentType}
           maxLength={maxLength}
           editable={editable}
+          multiline={multiline}
+          textAlignVertical={multiline ? 'top' : 'center'}
         />
         {trailing ? (
           <Pressable onPress={onTrailingPress} hitSlop={10} accessibilityRole="button">
@@ -157,6 +167,22 @@ export function AuthSelectField({
 
 const styles = StyleSheet.create({
   wrap: { gap: 5 },
+  label: {
+    color: colors.authMuted,
+    fontFamily: font.semibold,
+    fontSize: 12,
+    marginLeft: 4,
+  },
+  boxDisabled: { opacity: 0.7 },
+  boxMultiline: {
+    height: undefined,
+    minHeight: 96,
+    alignItems: 'flex-start',
+    paddingTop: 10,
+    paddingBottom: 10,
+  },
+  iconMultiline: { marginTop: 2 },
+  inputMultiline: { minHeight: 72, paddingTop: 0 },
   box: {
     flexDirection: 'row',
     alignItems: 'center',

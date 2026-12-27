@@ -4,11 +4,13 @@ import { ApiError } from '../lib/errors.js';
 import { firebaseAuth, firestore } from '../lib/firebase.js';
 import {
   DEFAULT_CATEGORIES,
+  JoinUsLinksSchema,
   REACTION_TYPES,
   type AnnouncementInput,
   type AnnouncementPatch,
   type CommunityCategoryInput,
   type CreatorAdminInput,
+  type JoinUsLinks,
   type NotificationSendInput,
   type ReactionType,
 } from '../schemas/community_schemas.js';
@@ -97,6 +99,7 @@ export interface Announcement {
   views: number;
   commentCount: number;
   reactionCounts: Record<string, number>;
+  myReaction?: ReactionType | null;
   createdAt: string | null;
   publishedAt: string | null;
   updatedAt: string | null;
@@ -275,6 +278,53 @@ export async function updateCommunitySettings(
   await firestore().collection(COMMUNITY_COLLECTIONS.settings).doc(SETTINGS_DOC).set(update, { merge: true });
   clearCommunityCache();
   return getCommunitySettings();
+}
+
+const DEFAULT_JOIN_US_LINKS: JoinUsLinks = [
+  { id: 'instagram', label: 'Instagram', handle: '@ffxaxis', url: 'https://www.instagram.com/ffxaxis' },
+  { id: 'telegram', label: 'Telegram', handle: 'ffxaxis', url: 'https://t.me/ffxaxis' },
+  { id: 'tiktok', label: 'TikTok', handle: '@ffxaxis', url: 'https://www.tiktok.com/@ffxaxis' },
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp Channel',
+    handle: 'Follow our channel',
+    url: 'https://whatsapp.com/channel/0029Vb6p9OD6buMGD949uX1f',
+  },
+  { id: 'facebook', label: 'Facebook', handle: 'ffxaxis', url: 'https://www.facebook.com/ffxaxis' },
+  { id: 'youtube', label: 'YouTube', handle: '@ffxaxis', url: 'https://www.youtube.com/@ffxaxis' },
+];
+
+export async function getJoinUsLinks(): Promise<JoinUsLinks> {
+  const snapshot = await firestore()
+    .collection(COMMUNITY_COLLECTIONS.settings)
+    .doc(SETTINGS_DOC)
+    .get();
+  const saved = snapshot.data()?.joinUsLinks;
+  const parsed = JoinUsLinksSchema.safeParse(saved);
+  if (parsed.success) return parsed.data;
+
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    const legacy = saved as Record<string, unknown>;
+    const migrated = DEFAULT_JOIN_US_LINKS.flatMap((link) => {
+      const savedUrl = legacy[link.id];
+      if (typeof savedUrl !== 'string') return [link];
+      if (!savedUrl.trim()) return [];
+      return [{ ...link, url: savedUrl }];
+    });
+    const legacyLinks = JoinUsLinksSchema.safeParse(migrated);
+    if (legacyLinks.success) return legacyLinks.data;
+  }
+
+  if (saved === undefined) return DEFAULT_JOIN_US_LINKS;
+  throw new Error('Stored Join Us social links are invalid');
+}
+
+export async function updateJoinUsLinks(links: JoinUsLinks): Promise<JoinUsLinks> {
+  await firestore()
+    .collection(COMMUNITY_COLLECTIONS.settings)
+    .doc(SETTINGS_DOC)
+    .set({ joinUsLinks: links, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return links;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1296,6 +1346,28 @@ export async function getMyReaction(announcementId: string, uid: string): Promis
   if (!doc.exists) return null;
   const type = asString(doc.data()?.type);
   return REACTION_TYPES.includes(type as ReactionType) ? (type as ReactionType) : null;
+}
+
+export async function getMyReactions(
+  announcementIds: string[],
+  uid: string,
+): Promise<Record<string, ReactionType | null>> {
+  if (announcementIds.length === 0) return {};
+
+  const db = firestore();
+  const refs = announcementIds.map((id) =>
+    db.collection(COMMUNITY_COLLECTIONS.reactions).doc(`${id}_${uid}`),
+  );
+  const snapshots = await db.getAll(...refs);
+
+  return snapshots.reduce<Record<string, ReactionType | null>>((result, snapshot, index) => {
+    const announcementId = announcementIds[index];
+    if (!announcementId) return result;
+    const type = asString(snapshot.data()?.type);
+    result[announcementId] =
+      snapshot.exists && REACTION_TYPES.includes(type as ReactionType) ? (type as ReactionType) : null;
+    return result;
+  }, {});
 }
 
 /* ------------------------------------------------------------------ */

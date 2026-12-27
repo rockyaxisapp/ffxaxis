@@ -2,43 +2,87 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  ImageBackground,
   Linking,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 
 import { fetchProduct, loadCachedCatalog } from '../services/sensiService';
-import { ScreenHeader } from '../components/ScreenHeader';
 import { colors, radius, spacing, typography } from '../theme/tokens';
 import type { MainStackParamList } from '../navigation/types';
 import type { StoreProduct } from '../types/sensi';
 
 type Nav = NativeStackNavigationProp<MainStackParamList, 'ProductDetail'>;
 type Route = RouteProp<MainStackParamList, 'ProductDetail'>;
+const APP_BACKGROUND = require('../../assets/images/app-background.jpeg');
 
 function formatPrice(product: StoreProduct): string {
   if (product.tier === 'free' || product.price <= 0) return 'Free';
-  return `${product.currency === 'INR' ? '₹' : `${product.currency} `}${product.price}`;
+  return `Rs. ${product.price}`;
+}
+
+function ProductHeader({
+  title,
+  subtitle,
+  onBack,
+}: {
+  title: string;
+  subtitle: string;
+  onBack: () => void;
+}) {
+  return (
+    <LinearGradient
+      colors={['rgba(24, 75, 135, 0.62)', 'rgba(11, 18, 33, 0.96)']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.header}
+    >
+      <Pressable
+        onPress={onBack}
+        style={({ pressed }) => [styles.backButton, pressed && { opacity: 0.7 }]}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+      >
+        <Ionicons name="arrow-back" size={21} color={colors.text} />
+      </Pressable>
+      <View style={styles.headerCopy}>
+        <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
+        <Text style={styles.headerSubtitle} numberOfLines={1}>{subtitle}</Text>
+      </View>
+      <LinearGradient
+        colors={['#38B6FF', '#1E67D7']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.headerMark}
+      >
+        <Ionicons name="game-controller" size={20} color={colors.white} />
+      </LinearGradient>
+    </LinearGradient>
+  );
 }
 
 export default function ProductDetailScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { productId } = route.params;
+  const { width } = useWindowDimensions();
+  const isCompact = width < 380;
 
   const [product, setProduct] = useState<StoreProduct | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [activePreview, setActivePreview] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,7 +130,9 @@ export default function ProductDetailScreen() {
   if (loading && !product) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="Product" subtitle="Sensi & Regedit Store" />
+        <ImageBackground source={APP_BACKGROUND} resizeMode="cover" style={styles.fillBackground} />
+        <View style={styles.backgroundScrim} pointerEvents="none" />
+        <ProductHeader title="Tool Details" subtitle="Loading product" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           <ActivityIndicator color={colors.primaryBright} />
         </View>
@@ -97,7 +143,9 @@ export default function ProductDetailScreen() {
   if (!product) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="Product" subtitle="Sensi & Regedit Store" />
+        <ImageBackground source={APP_BACKGROUND} resizeMode="cover" style={styles.fillBackground} />
+        <View style={styles.backgroundScrim} pointerEvents="none" />
+        <ProductHeader title="Tool Details" subtitle="Gameplay Boost Tools" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           <Ionicons name="cube-outline" size={40} color={colors.textFaint} />
           <Text style={styles.errorTitle}>Product unavailable</Text>
@@ -114,60 +162,78 @@ export default function ProductDetailScreen() {
     );
   }
 
-  const previews = [
-    ...(product.coverImageUrl ? [product.coverImageUrl] : []),
-    ...product.previewImageUrls,
-  ];
-  const activeImage = previews[activePreview] ?? previews[0] ?? null;
   const isPremium = product.tier === 'premium';
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <ScreenHeader title={product.title} subtitle={product.category} />
+      <ImageBackground source={APP_BACKGROUND} resizeMode="cover" style={styles.fillBackground} />
+      <View style={styles.backgroundScrim} pointerEvents="none" />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <ProductHeader title="Tool Details" subtitle="Gameplay Boost Tools" onBack={() => navigation.goBack()} />
         {/* Preview gallery */}
         <View style={styles.gallery}>
-          {activeImage ? (
-            <Image source={{ uri: activeImage }} style={styles.hero} resizeMode="cover" />
-          ) : (
-            <View style={[styles.hero, styles.heroFallback]}>
-              <Ionicons
-                name={isPremium ? 'diamond-outline' : 'game-controller-outline'}
-                size={40}
-                color={isPremium ? colors.accent : colors.primaryBright}
-              />
-            </View>
-          )}
-          {previews.length > 1 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.previewRow}
+          <View style={styles.heroFrame}>
+            {product.coverImageUrl ? (
+              <Image source={{ uri: product.coverImageUrl }} style={styles.hero} resizeMode="cover" />
+            ) : (
+              <View style={[styles.hero, styles.heroFallback]}>
+                <Ionicons
+                  name={isPremium ? 'diamond-outline' : 'game-controller-outline'}
+                  size={44}
+                  color={isPremium ? colors.accent : colors.primaryBright}
+                />
+              </View>
+            )}
+          </View>
+          {product.previewVideoUrl ? (
+            <Pressable
+              onPress={() => void openLink(product.previewVideoUrl, 'Preview video')}
+              style={({ pressed }) => [styles.videoPreviewButton, pressed && { opacity: 0.75 }]}
+              accessibilityRole="button"
             >
-              {previews.map((uri, index) => (
-                <Pressable
-                  key={`${uri}-${index}`}
-                  onPress={() => setActivePreview(index)}
-                  style={[styles.previewThumbWrap, index === activePreview && styles.previewThumbActive]}
-                >
-                  <Image source={{ uri }} style={styles.previewThumb} />
-                </Pressable>
-              ))}
-            </ScrollView>
+              <Ionicons name="play-circle-outline" size={19} color={colors.primaryBright} />
+              <Text style={styles.videoPreviewText}>Watch preview video</Text>
+              <Ionicons name="open-outline" size={15} color={colors.textMuted} />
+            </Pressable>
           ) : null}
         </View>
 
         {/* Title + price */}
-        <View style={styles.titleRow}>
-          <Text style={styles.title}>{product.title}</Text>
-          <View style={[styles.pricePill, isPremium ? styles.pricePremium : styles.priceFree]}>
-            <Text style={[styles.priceText, isPremium ? styles.priceTextPremium : styles.priceTextFree]}>
-              {formatPrice(product)}
-            </Text>
+        <View style={styles.overviewCard}>
+          <View style={[styles.titleRow, isCompact && styles.titleRowCompact]}>
+            <View style={[styles.titleCopy, isCompact && styles.titleCopyCompact]}>
+              <Text style={styles.eyebrow}>PRODUCT DETAILS</Text>
+              <Text style={styles.title}>{product.title}</Text>
+              <Text style={styles.categoryText}>{product.category} · v{product.version}</Text>
+            </View>
+            <View
+              style={[
+                styles.pricePill,
+                isCompact && styles.pricePillCompact,
+                isPremium ? styles.pricePremium : styles.priceFree,
+              ]}
+            >
+              <Ionicons
+                name={isPremium ? 'diamond-outline' : 'gift-outline'}
+                size={15}
+                color={isPremium ? colors.accent : colors.success}
+              />
+              <Text style={[styles.priceText, isPremium ? styles.priceTextPremium : styles.priceTextFree]}>
+                {formatPrice(product)}
+              </Text>
+            </View>
           </View>
         </View>
 
-        <Text style={styles.description}>{product.description}</Text>
+        <View style={styles.descriptionCard}>
+          <View style={styles.descriptionHead}>
+            <View style={styles.descriptionIcon}>
+              <Ionicons name="information-circle-outline" size={18} color={colors.primaryBright} />
+            </View>
+            <Text style={styles.descriptionTitle}>About this tool</Text>
+          </View>
+          <Text style={styles.description}>{product.description}</Text>
+        </View>
 
         {/* Info grid */}
         <View style={styles.infoGrid}>
@@ -181,7 +247,7 @@ export default function ProductDetailScreen() {
           <View style={styles.tagRow}>
             {product.tags.map((tag) => (
               <View key={tag} style={styles.tag}>
-                <Text style={styles.tagText}>#{tag}</Text>
+                <Text style={styles.tagText}>{tag.replace(/#/g, '')}</Text>
               </View>
             ))}
           </View>
@@ -281,71 +347,169 @@ function InfoTile({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.md },
-  content: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxxl, gap: spacing.lg },
-  gallery: { gap: spacing.sm },
-  hero: { width: '100%', height: 190, borderRadius: radius.lg, backgroundColor: colors.surface },
-  heroFallback: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.surfaceBorder },
-  previewRow: { gap: spacing.sm },
-  previewThumbWrap: {
-    borderRadius: radius.md,
-    borderWidth: 2,
-    borderColor: 'transparent',
+  fillBackground: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  backgroundScrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(5, 7, 13, 0.72)',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.3)',
     overflow: 'hidden',
   },
-  previewThumbActive: { borderColor: colors.primaryBright },
-  previewThumb: { width: 64, height: 52, borderRadius: radius.md, backgroundColor: colors.surface },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  title: { flex: 1, color: colors.text, fontSize: typography.title.fontSize, fontWeight: '800' },
-  pricePill: { borderRadius: radius.pill, paddingHorizontal: spacing.lg, paddingVertical: 5 },
-  pricePremium: { backgroundColor: colors.accentSoft },
-  priceFree: { backgroundColor: 'rgba(47, 224, 140, 0.14)' },
-  priceText: { fontSize: typography.body.fontSize, fontWeight: '800' },
-  priceTextPremium: { color: colors.accent },
-  priceTextFree: { color: colors.success },
-  description: { color: colors.textMuted, fontSize: typography.body.fontSize, lineHeight: 22 },
-  infoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  infoTile: {
-    width: '47%',
-    backgroundColor: colors.surface,
+  backButton: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(8,18,34,0.4)',
+  },
+  headerCopy: { flex: 1, gap: 3 },
+  headerTitle: { color: '#F6FAFF', fontSize: typography.body.fontSize, fontWeight: '800' },
+  headerSubtitle: { color: '#B9D9F3', fontSize: typography.tiny.fontSize },
+  headerMark: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+  },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.md },
+  content: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xxxl, gap: spacing.lg },
+  gallery: { width: '100%', gap: spacing.md },
+  heroFrame: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    overflow: 'hidden',
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.54)',
+    backgroundColor: colors.surfaceRaised,
+  },
+  hero: { width: '100%', height: '100%', backgroundColor: colors.surface },
+  heroFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#101D30' },
+  videoPreviewButton: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: 'rgba(255, 182, 72, 0.28)',
+    backgroundColor: '#0E1726',
+  },
+  videoPreviewText: { flex: 1, color: colors.primaryBright, fontSize: typography.small.fontSize, fontWeight: '700' },
+  overviewCard: {
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.38)',
+    backgroundColor: '#0E1726',
     padding: spacing.lg,
-    gap: 4,
+  },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  titleRowCompact: { flexDirection: 'column', alignItems: 'stretch' },
+  titleCopy: { flex: 1, gap: spacing.xs },
+  titleCopyCompact: { width: '100%' },
+  eyebrow: { color: '#86CEFF', fontSize: 9, fontWeight: '800', letterSpacing: 1.1 },
+  title: { color: '#F6FAFF', fontSize: typography.heading.fontSize, lineHeight: 24, fontWeight: '800' },
+  categoryText: { color: '#AFC2D9', fontSize: typography.tiny.fontSize, fontWeight: '600' },
+  pricePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  pricePillCompact: { alignSelf: 'flex-start' },
+  pricePremium: { backgroundColor: 'rgba(0, 209, 255, 0.12)', borderColor: 'rgba(0, 209, 255, 0.3)' },
+  priceFree: { backgroundColor: 'rgba(47, 224, 140, 0.12)', borderColor: 'rgba(47, 224, 140, 0.28)' },
+  priceText: { fontSize: typography.small.fontSize, fontWeight: '800' },
+  priceTextPremium: { color: colors.accent },
+  priceTextFree: { color: colors.success },
+  descriptionCard: {
+    gap: spacing.md,
+    padding: spacing.lg,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.28)',
+    backgroundColor: colors.surface,
+  },
+  descriptionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  descriptionIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 182, 255, 0.2)',
+  },
+  descriptionTitle: { color: '#E8F4FF', fontSize: typography.small.fontSize, fontWeight: '800' },
+  description: { color: '#C1CEDF', fontSize: typography.small.fontSize, lineHeight: 21 },
+  infoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  infoTile: {
+    width: '48%',
+    backgroundColor: '#0E1726',
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.22)',
+    padding: spacing.md,
+    gap: spacing.xs,
   },
   infoIcon: {
     width: 32,
     height: 32,
     borderRadius: radius.sm,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: 'rgba(56, 182, 255, 0.11)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 182, 255, 0.2)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
   },
-  infoLabel: { color: colors.textFaint, fontSize: typography.tiny.fontSize, fontWeight: '700' },
-  infoValue: { color: colors.text, fontSize: typography.small.fontSize, fontWeight: '600' },
+  infoLabel: { color: '#AFC1D6', fontSize: typography.tiny.fontSize, fontWeight: '700' },
+  infoValue: { color: '#F0F6FF', fontSize: typography.small.fontSize, fontWeight: '700' },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   tag: {
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: '#101B2B',
     borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 4,
-  },
-  tagText: { color: colors.textMuted, fontSize: typography.tiny.fontSize, fontWeight: '600' },
-  section: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
+    borderColor: 'rgba(255, 182, 72, 0.24)',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  tagText: { color: '#C0D2E8', fontSize: typography.tiny.fontSize, fontWeight: '700' },
+  section: {
+    backgroundColor: '#0E1726',
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 182, 72, 0.28)',
     padding: spacing.lg,
-    gap: spacing.sm,
+    gap: spacing.md,
   },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { color: colors.text, fontSize: typography.heading.fontSize, fontWeight: '800' },
+  sectionTitle: { color: '#F2F7FF', fontSize: typography.heading.fontSize, fontWeight: '800' },
   inlineCopy: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   inlineCopyText: { color: colors.primaryBright, fontSize: typography.tiny.fontSize, fontWeight: '700' },
-  instructions: { color: colors.textMuted, fontSize: typography.small.fontSize, lineHeight: 20 },
+  instructions: { color: '#C1CEDF', fontSize: typography.small.fontSize, lineHeight: 21 },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -361,9 +525,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    height: 52,
+    height: 56,
     borderRadius: radius.lg,
-    backgroundColor: colors.primary,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 226, 172, 0.55)',
+    backgroundColor: '#1678E8',
+    shadowColor: colors.primary,
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 4,
   },
   primaryBtnText: { color: colors.white, fontSize: typography.body.fontSize, fontWeight: '800' },
   secondaryBtn: {
@@ -371,13 +542,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    height: 52,
+    height: 54,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
+    borderColor: 'rgba(255, 182, 72, 0.3)',
+    backgroundColor: '#0E1726',
   },
-  secondaryBtnText: { color: colors.primaryBright, fontSize: typography.body.fontSize, fontWeight: '700' },
+  secondaryBtnText: { color: '#7ACBFF', fontSize: typography.body.fontSize, fontWeight: '800' },
   btnDisabled: { opacity: 0.45 },
   errorTitle: { color: colors.text, fontSize: typography.heading.fontSize, fontWeight: '800' },
   errorText: { color: colors.textMuted, fontSize: typography.small.fontSize, textAlign: 'center' },

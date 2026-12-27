@@ -42,6 +42,16 @@ import {
   countDevices,
   COLLECTIONS,
 } from '../services/sensi_service.js';
+import {
+  CustomHudInputSchema,
+  CustomHudPatchSchema,
+} from '../schemas/custom_hud_schemas.js';
+import {
+  createCustomHud,
+  deleteCustomHud,
+  listCustomHuds,
+  updateCustomHud,
+} from '../services/custom_hud_service.js';
 import { firestore } from '../lib/firebase.js';
 
 export const adminRouter = Router();
@@ -53,8 +63,8 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
-    if (!file.mimetype.startsWith('image/')) {
-      cb(new ApiError(400, 'invalid_file_type', 'Only image uploads are allowed'));
+    if (!file.mimetype.startsWith('image/') && !file.mimetype.startsWith('video/')) {
+      cb(new ApiError(400, 'invalid_file_type', 'Only image or video uploads are allowed'));
       return;
     }
     cb(null, true);
@@ -268,6 +278,51 @@ adminRouter.delete(
 /* Store products                                                    */
 /* ---------------------------------------------------------------- */
 
+/* ---------------------------------------------------------------- */
+/* Custom HUD creator codes                                          */
+/* ---------------------------------------------------------------- */
+
+adminRouter.get(
+  '/custom-huds',
+  asyncHandler(async (_req, res) => {
+    res.json({ ok: true, data: { customHuds: await listCustomHuds(true) } });
+  }),
+);
+
+adminRouter.post(
+  '/custom-huds',
+  asyncHandler(async (req, res) => {
+    const input = CustomHudInputSchema.parse(req.body);
+    const customHud = await createCustomHud(input);
+    await logAdminActivity(actor(req), 'custom_hud.create', customHud.id, {
+      youtuberName: customHud.youtuberName,
+      server: customHud.server,
+    });
+    res.status(201).json({ ok: true, data: { customHud } });
+  }),
+);
+
+adminRouter.patch(
+  '/custom-huds/:id',
+  asyncHandler(async (req, res) => {
+    const patch = CustomHudPatchSchema.parse(req.body);
+    const customHud = await updateCustomHud(req.params.id!, patch);
+    await logAdminActivity(actor(req), 'custom_hud.update', customHud.id, {
+      fields: Object.keys(patch),
+    });
+    res.json({ ok: true, data: { customHud } });
+  }),
+);
+
+adminRouter.delete(
+  '/custom-huds/:id',
+  asyncHandler(async (req, res) => {
+    await deleteCustomHud(req.params.id!);
+    await logAdminActivity(actor(req), 'custom_hud.delete', req.params.id!);
+    res.json({ ok: true, data: { deleted: true } });
+  }),
+);
+
 adminRouter.get(
   '/products',
   asyncHandler(async (_req, res) => {
@@ -338,20 +393,20 @@ adminRouter.delete(
 /* ---------------------------------------------------------------- */
 
 adminRouter.post(
-  '/uploads/image',
+  ['/uploads/image', '/uploads/media'],
   upload.single('file'),
   asyncHandler(async (req, res) => {
     const file = req.file;
-    if (!file) throw new ApiError(400, 'file_required', 'Attach an image as `file`');
+    if (!file) throw new ApiError(400, 'file_required', 'Attach an image or video as `file`');
     configureCloudinary();
 
     const uploaded = await new Promise<{ secure_url: string; public_id: string }>(
       (resolve, reject) => {
         const stream = cloudinary.uploader.upload_stream(
-          { folder: 'ffx-axis/store', resource_type: 'image' },
+          { folder: 'ffx-axis/store', resource_type: 'auto' },
           (error, result) => {
             if (error || !result) {
-              reject(new ApiError(502, 'upload_failed', 'Image upload failed'));
+              reject(new ApiError(502, 'upload_failed', 'Media upload failed'));
               return;
             }
             resolve({ secure_url: result.secure_url, public_id: result.public_id });

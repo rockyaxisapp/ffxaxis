@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -12,6 +12,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAppDialog } from '../components/AppDialog';
 import {
   callAction,
   getCallToken,
@@ -19,6 +20,7 @@ import {
 import {
   joinCall,
   requestCallPermissions,
+  type CallVideoTrack,
   type CallProviderHandle,
 } from '../services/callProvider';
 import { colors, radius, spacing, typography } from '../theme/tokens';
@@ -36,6 +38,7 @@ function formatDuration(seconds: number): string {
 }
 
 export default function CallScreen() {
+  const { showDialog } = useAppDialog();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const {
@@ -55,6 +58,7 @@ export default function CallScreen() {
   const [speakerOn, setSpeakerOn] = useState(kind === 'video');
   const [sharing, setSharing] = useState(false);
   const [participants, setParticipants] = useState(1);
+  const [videoTracks, setVideoTracks] = useState<CallVideoTrack[]>([]);
   const [quality, setQuality] = useState<'excellent' | 'good' | 'poor' | 'unknown'>('unknown');
   const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -96,6 +100,9 @@ export default function CallScreen() {
             onParticipants: (count) => {
               if (mountedRef.current) setParticipants(count);
             },
+            onVideoTracks: (tracks) => {
+              if (mountedRef.current) setVideoTracks(tracks);
+            },
             onActiveSpeaker: (identity) => {
               if (mountedRef.current) setActiveSpeaker(identity);
             },
@@ -115,6 +122,7 @@ export default function CallScreen() {
           return;
         }
         handleRef.current = handle;
+        setVideoTracks(handle.getVideoTracks());
         setPhase('active');
         if (speakerOn) await handle.setSpeakerEnabled(true).catch(() => undefined);
       } catch (err) {
@@ -183,18 +191,46 @@ export default function CallScreen() {
     await handleRef.current?.switchCamera().catch(() => undefined);
   };
   const toggleShare = async () => {
+    if (Platform.OS !== 'android') return;
     if (sharing) {
-      await handleRef.current?.stopScreenShare().catch(() => undefined);
-      setSharing(false);
+      try {
+        await handleRef.current?.stopScreenShare();
+        setSharing(false);
+      } catch (err) {
+        showDialog(
+          'Screen sharing',
+          err instanceof Error ? err.message : 'Screen sharing could not be stopped.',
+        );
+      }
     } else {
       try {
         await handleRef.current?.startScreenShare();
         setSharing(true);
-      } catch {
-        Alert.alert('Screen sharing', 'Screen sharing could not be started on this device.');
+      } catch (err) {
+        showDialog(
+          'Screen sharing',
+          err instanceof Error ? err.message : 'Screen sharing could not be started.',
+        );
       }
     }
   };
+
+  const remoteVideoTracks = videoTracks
+    .filter((track) => !track.isLocal)
+    .sort((a, b) => Number(b.source === 'screen_share') - Number(a.source === 'screen_share'));
+  const localCameraTrack = videoTracks.find(
+    (track) => track.isLocal && track.source === 'camera',
+  );
+  const callVideoTracks = isGroup
+    ? [...videoTracks].sort(
+        (a, b) => Number(b.source === 'screen_share') - Number(a.source === 'screen_share'),
+      )
+    : remoteVideoTracks.length > 0
+      ? remoteVideoTracks
+      : localCameraTrack
+        ? [localCameraTrack]
+        : [];
+  const isGallery = isGroup && callVideoTracks.length > 1;
 
   if (phase === 'ringing' && role === 'callee') {
     return (
@@ -258,27 +294,50 @@ export default function CallScreen() {
         ) : null}
         {phase === 'active' ? (
           <>
-            <Ionicons
-              name={kind === 'video' ? 'videocam-outline' : 'call-outline'}
-              size={54}
-              color={colors.primaryBright}
-            />
-            <Text style={styles.videoHint}>
-              {kind === 'video'
-                ? cameraOn
-                  ? 'Camera is on'
-                  : 'Camera is off'
-                : 'Voice call in progress'}
-            </Text>
+            {callVideoTracks.length > 0 ? (
+              <View style={[styles.videoGrid, isGallery && styles.videoGridGallery]}>
+                {callVideoTracks.map((item) => (
+                  <View
+                    key={`${item.participantId}:${item.source}`}
+                    style={[styles.videoTile, isGallery && styles.videoTileGallery]}
+                  >
+                    <LiveVideoTile track={item.track} isLocal={item.isLocal} />
+                    <View style={styles.videoNamePill}>
+                      <Text style={styles.videoName} numberOfLines={1}>
+                        {item.isLocal ? 'You' : item.participantName}
+                        {item.source === 'screen_share' ? ' · sharing' : ''}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <>
+                <View style={styles.ringingAvatar}>
+                  <Ionicons
+                    name={kind === 'video' ? 'videocam' : 'call'}
+                    size={40}
+                    color={colors.white}
+                  />
+                </View>
+                <Text style={styles.videoHint}>
+                  {kind === 'video'
+                    ? cameraOn
+                      ? 'Waiting for video…'
+                      : 'Camera is off'
+                    : 'Voice call in progress'}
+                </Text>
+              </>
+            )}
             {sharing ? (
               <View style={styles.shareIndicator}>
                 <Ionicons name="desktop-outline" size={16} color={colors.success} />
                 <Text style={styles.shareText}>Screen sharing active</Text>
               </View>
             ) : null}
-            {kind === 'video' && cameraOn ? (
+            {!isGroup && remoteVideoTracks.length > 0 && localCameraTrack ? (
               <View style={styles.localPreview}>
-                <Ionicons name="person" size={26} color={colors.white} />
+                <LiveVideoTile track={localCameraTrack.track} isLocal />
               </View>
             ) : null}
           </>
@@ -311,12 +370,14 @@ export default function CallScreen() {
             {kind === 'video' ? (
               <ControlButton icon="camera-reverse-outline" label="Flip" onPress={() => void switchCamera()} />
             ) : null}
-            <ControlButton
-              icon={sharing ? 'desktop' : 'desktop-outline'}
-              label={sharing ? 'Stop share' : 'Share'}
-              active={sharing}
-              onPress={() => void toggleShare()}
-            />
+            {Platform.OS === 'android' ? (
+              <ControlButton
+                icon={sharing ? 'desktop' : 'desktop-outline'}
+                label={sharing ? 'Stop share' : 'Share'}
+                active={sharing}
+                onPress={() => void toggleShare()}
+              />
+            ) : null}
           </>
         ) : null}
         <Pressable
@@ -359,6 +420,35 @@ function ControlButton({
   );
 }
 
+function LiveVideoTile({
+  track,
+  isLocal,
+}: {
+  track: CallVideoTrack['track'];
+  isLocal: boolean;
+}) {
+  if (Platform.OS === 'web') {
+    return (
+      <View style={styles.videoUnsupported}>
+        <Ionicons name="videocam-off-outline" size={24} color={colors.textMuted} />
+      </View>
+    );
+  }
+
+  // Keep the native WebRTC view out of the web runtime; native video tracks
+  // are rendered by LiveKit's React Native view on Android and iOS.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { VideoView } = require('@livekit/react-native') as typeof import('@livekit/react-native');
+  return (
+    <VideoView
+      videoTrack={track}
+      style={styles.videoView}
+      objectFit="cover"
+      mirror={isLocal}
+    />
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#03060E' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl },
@@ -379,7 +469,39 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   qualityDot: { width: 8, height: 8, borderRadius: 4 },
   metaText: { color: colors.textMuted, fontSize: typography.tiny.fontSize },
-  videoArea: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, position: 'relative' },
+  videoArea: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+    position: 'relative',
+    padding: spacing.md,
+  },
+  videoGrid: { flex: 1, width: '100%', gap: spacing.sm },
+  videoGridGallery: { flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center', justifyContent: 'center' },
+  videoTile: {
+    flex: 1,
+    minHeight: 240,
+    overflow: 'hidden',
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+  },
+  videoTileGallery: { flexGrow: 0, flexBasis: '48%', height: 230, minHeight: 180 },
+  videoView: { ...StyleSheet.absoluteFill },
+  videoNamePill: {
+    position: 'absolute',
+    left: spacing.sm,
+    bottom: spacing.sm,
+    maxWidth: '90%',
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+  },
+  videoName: { color: colors.white, fontSize: typography.tiny.fontSize, fontWeight: '700' },
+  videoUnsupported: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   statusMessage: { color: colors.danger, fontSize: typography.small.fontSize, textAlign: 'center', paddingHorizontal: spacing.xl },
   videoHint: { color: colors.textMuted, fontSize: typography.small.fontSize },
   shareIndicator: {
@@ -400,8 +522,7 @@ const styles = StyleSheet.create({
     height: 120,
     borderRadius: radius.md,
     backgroundColor: colors.surfaceRaised,
-    alignItems: 'center',
-    justifyContent: 'center',
+    overflow: 'hidden',
     borderWidth: 1,
     borderColor: colors.surfaceBorder,
   },

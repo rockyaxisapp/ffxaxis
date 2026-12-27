@@ -30,6 +30,18 @@ const httpUrl = z
     message: 'URL must start with http:// or https://',
   });
 
+/**
+ * Button / link URLs may be web links OR in-app deep links (`ffxaxis://…`).
+ * Media (images/videos) still require http(s) via `httpUrl`.
+ */
+const linkUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine((value) => value === '' || /^(https?:\/\/|ffxaxis:\/\/)/i.test(value), {
+    message: 'URL must start with http://, https:// or ffxaxis://',
+  });
+
 const mediaItem = z
   .object({
     type: z.enum(['image', 'video']),
@@ -41,7 +53,7 @@ const mediaItem = z
 const actionButton = z
   .object({
     label: z.string().trim().min(1).max(40),
-    url: httpUrl.refine((v) => v.length > 0, { message: 'Button URL is required' }),
+    url: linkUrl.refine((v) => v.length > 0, { message: 'Button URL is required' }),
     style: z.enum(['primary', 'secondary', 'download', 'product']).default('primary'),
   })
   .strict();
@@ -58,7 +70,7 @@ export const AnnouncementInputSchema = z
         z
           .object({
             label: z.string().trim().min(1).max(80),
-            url: httpUrl.refine((v) => v.length > 0),
+            url: linkUrl.refine((v) => v.length > 0),
           })
           .strict(),
       )
@@ -225,6 +237,32 @@ export const CommunitySettingsSchema = z
   .refine((value) => Object.values(value).some((v) => v !== undefined), {
     message: 'At least one field must be provided',
   });
+
+const socialUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine((value) => /^https?:\/\//i.test(value) && z.string().url().safeParse(value).success, {
+    message: 'URL must be a valid http(s) URL',
+  });
+
+export const JoinUsLinksSchema = z
+  .array(
+    z
+      .object({
+        id: z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9_-]+$/),
+        label: z.string().trim().min(1).max(50),
+        handle: z.string().trim().max(80).default(''),
+        url: socialUrl,
+      })
+      .strict(),
+  )
+  .max(20)
+  .refine((links) => new Set(links.map((link) => link.id)).size === links.length, {
+    message: 'Social link IDs must be unique',
+  });
+
+export type JoinUsLinks = z.infer<typeof JoinUsLinksSchema>;
 
 export const NotificationSendSchema = z
   .object({

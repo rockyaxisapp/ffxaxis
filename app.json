@@ -14,17 +14,41 @@
       "expo-status-bar",
       "expo-splash-screen",
       "expo-image-picker",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "FFx Axis uses your precise location only when you choose to save it for finding nearby players."
+        }
+      ],
       "expo-notifications",
       "@react-native-google-signin/google-signin",
-      "expo-audio"
+      "expo-audio",
+      [
+        "@livekit/react-native-expo-plugin",
+        {
+          "android": {
+            "audioType": "communication",
+            "enableScreenShareService": true
+          }
+        }
+      ],
+      "@config-plugins/react-native-webrtc"
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.axis.ffx"
+      "bundleIdentifier": "com.axis.ffx",
+      "infoPlist": {
+        "NSCameraUsageDescription": "FFx Axis uses your camera for video calls.",
+        "NSMicrophoneUsageDescription": "FFx Axis uses your microphone for voice messages and calls."
+      }
     },
     "android": {
       "package": "com.axis.ffx",
       "googleServicesFile": "./google-services.json",
+      "permissions": [
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0A0F1E",
         "foregroundImage": "./assets/android-icon-foreground.png",

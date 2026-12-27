@@ -16,6 +16,11 @@ import ProfileLoadErrorScreen from '../screens/ProfileLoadErrorScreen';
 import { AuthStack } from './AuthStack';
 import { MainTabs } from './MainTabs';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
+import PostsFeedScreen from '../screens/PostsFeedScreen';
+import AppSettingsScreen from '../screens/AppSettingsScreen';
+import CustomHudScreen from '../screens/CustomHudScreen';
+import JoinUsScreen from '../screens/JoinUsScreen';
+import SupportScreen from '../screens/SupportScreen';
 import AnnouncementDetailScreen from '../screens/AnnouncementDetailScreen';
 import CreatorProfileScreen from '../screens/CreatorProfileScreen';
 import ConversationScreen from '../screens/ConversationScreen';
@@ -23,8 +28,14 @@ import NewChatScreen from '../screens/NewChatScreen';
 import NewGroupScreen from '../screens/NewGroupScreen';
 import GroupInfoScreen from '../screens/GroupInfoScreen';
 import UserProfileScreen from '../screens/UserProfileScreen';
+import EditProfileScreen from '../screens/EditProfileScreen';
+import SearchPlayersScreen from '../screens/SearchPlayersScreen';
+import NearbyPlayersScreen from '../screens/NearbyPlayersScreen';
+import FindTeammatesScreen from '../screens/FindTeammatesScreen';
+import PublicProfileScreen from '../screens/PublicProfileScreen';
 import CallScreen from '../screens/CallScreen';
 import { navigationTheme } from './navigationTheme';
+import { navigationRef } from './navigationRef';
 import type { MainStackParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -49,6 +60,31 @@ function MainApp() {
       <MainStack.Screen
         name="ProductDetail"
         component={ProductDetailScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="PostsFeed"
+        component={PostsFeedScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="AppSettings"
+        component={AppSettingsScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="CustomHud"
+        component={CustomHudScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="JoinUs"
+        component={JoinUsScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="Support"
+        component={SupportScreen}
         options={{ contentStyle: { backgroundColor: '#05070D' } }}
       />
       <MainStack.Screen
@@ -84,6 +120,31 @@ function MainApp() {
       <MainStack.Screen
         name="UserProfile"
         component={UserProfileScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="EditProfile"
+        component={EditProfileScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="SearchPlayers"
+        component={SearchPlayersScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="NearbyPlayers"
+        component={NearbyPlayersScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="FindTeammates"
+        component={FindTeammatesScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="PublicProfile"
+        component={PublicProfileScreen}
         options={{ contentStyle: { backgroundColor: '#05070D' } }}
       />
       <MainStack.Screen
@@ -203,6 +264,7 @@ export function RootNavigator() {
   return (
     <NavigationContainer
       key="main"
+      ref={navigationRef}
       theme={navigationTheme}
       initialState={mainInitialState}
       onStateChange={persistState}
@@ -245,6 +307,9 @@ export const linking: LinkingOptions<RootStackParamList> = {
             },
           },
           ProductDetail: 'product/:productId',
+          CustomHud: 'custom-hud',
+          JoinUs: 'join-us',
+          Support: 'support',
           AnnouncementDetail: 'notice/:announcementId',
           CreatorProfile: 'creator/:creatorId',
         },

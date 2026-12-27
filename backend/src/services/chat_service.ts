@@ -95,6 +95,7 @@ export interface ChatMessage {
   id: string;
   conversationId: string;
   senderId: string;
+  senderAvatar: string;
   type: 'text' | 'image' | 'video' | 'file' | 'audio' | 'system';
   text: string;
   attachment: MessageAttachment | null;
@@ -285,30 +286,26 @@ export async function getChatUsers(uids: string[]): Promise<Record<string, ChatU
   return result;
 }
 
-/** Searches users by username or real name (for starting a new chat). */
+/**
+ * Searches users by username, IGN or real name (for starting a new chat).
+ * Uses the low-read `playerSearch` index (indexed queries) and then filters
+ * out blocked relationships — no full collection scan.
+ */
 export async function searchUsers(query: string, viewerUid: string): Promise<ChatUser[]> {
   const needle = query.trim().toLowerCase();
   if (needle.length < 2) return [];
-  const snapshot = await firestore().collection('users').limit(500).get();
+  const { searchPlayers } = await import('./player_search.js');
+  const matched = (await searchPlayers(needle, viewerUid)).players;
+  if (matched.length === 0) return [];
   const blocked = await getBlockedRelation(viewerUid);
-  const results: ChatUser[] = [];
-  for (const doc of snapshot.docs) {
-    if (doc.id === viewerUid) continue;
-    if (blocked.blockedByMe.has(doc.id) || blocked.blockedMe.has(doc.id)) continue;
-    const data = doc.data() ?? {};
-    const username = asString(data.username).toLowerCase();
-    const realName = asString(data.realName).toLowerCase();
-    if (username.includes(needle) || realName.includes(needle)) {
-      results.push({
-        uid: doc.id,
-        username: asString(data.username) || asString(data.displayName) || 'player',
-        realName: asString(data.realName) || asString(data.displayName) || 'Player',
-        avatar: asString(data.profileImageUrl) || asString(data.photoUrl),
-      });
-      if (results.length >= 30) break;
-    }
-  }
-  return results;
+  return matched
+    .filter((p) => !blocked.blockedByMe.has(p.uid) && !blocked.blockedMe.has(p.uid))
+    .map((p) => ({
+      uid: p.uid,
+      username: p.username || 'player',
+      realName: p.realName || 'Player',
+      avatar: p.avatar,
+    }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -914,6 +911,7 @@ function mapMessage(id: string, data: Record<string, unknown>, viewerUid: string
     id,
     conversationId: asString(data.conversationId),
     senderId: asString(data.senderId),
+    senderAvatar: asString(data.senderAvatar),
     type: (['text', 'image', 'video', 'file', 'audio', 'system'].includes(String(data.type))
       ? data.type
       : 'text') as ChatMessage['type'],
@@ -2210,7 +2208,9 @@ export async function createCallSession(
     callerId,
     isGroup,
     status: 'ringing',
-    participantIds: isGroup ? participantIds : [callerId, ...participantIds.filter((id) => id !== callerId)],
+    // For groups this is the set of connected participants, not every member
+    // who is merely being invited by the ringing event.
+    participantIds: isGroup ? [callerId] : [callerId, ...participantIds.filter((id) => id !== callerId)],
     createdAt: now,
     startedAt: null,
     endedAt: null,
@@ -2227,6 +2227,19 @@ export async function getCallSession(callId: string): Promise<CallSession | null
   return mapCall(callId, doc.data() ?? {});
 }
 
+export async function getActiveGroupCall(conversationId: string): Promise<CallSession | null> {
+  const snapshot = await firestore()
+    .collection(CHAT_COLLECTIONS.callSessions)
+    .where('status', '==', 'active')
+    .get();
+  const active = snapshot.docs.find(
+    (doc) =>
+      doc.data().conversationId === conversationId &&
+      doc.data().isGroup === true,
+  );
+  return active ? mapCall(active.id, active.data()) : null;
+}
+
 export async function updateCallStatus(
   userId: string,
   callId: string,
@@ -2235,29 +2248,91 @@ export async function updateCallStatus(
   const ref = firestore().collection(CHAT_COLLECTIONS.callSessions).doc(callId);
   const existing = await ref.get();
   if (!existing.exists) throw new ApiError(404, 'call_not_found', 'Call not found');
-  const data = existing.data() ?? {};
-  const participants: string[] = Array.isArray(data.participantIds) ? data.participantIds : [];
-  if (!participants.includes(userId) && data.callerId !== userId) {
+  const initialData = existing.data() ?? {};
+  const initialParticipants: string[] = Array.isArray(initialData.participantIds)
+    ? initialData.participantIds
+    : [];
+  const isGroup = initialData.isGroup === true;
+  const groupMember = isGroup
+    ? await getMember(String(initialData.conversationId ?? ''), userId)
+    : null;
+  if (
+    !initialParticipants.includes(userId) &&
+    initialData.callerId !== userId &&
+    !groupMember
+  ) {
     throw new ApiError(403, 'not_a_participant', 'You are not part of this call');
   }
 
-  const now = Date.now();
-  if (action === 'accept') {
-    await ref.update({ status: 'active', startedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
-  } else if (action === 'reject') {
-    await ref.update({ status: 'rejected', endedAt: FieldValue.serverTimestamp(), endedBy: userId });
-  } else if (action === 'missed') {
-    await ref.update({ status: 'missed', endedAt: FieldValue.serverTimestamp() });
-  } else if (action === 'end') {
-    const startedAt = toIso(data.startedAt);
-    const durationMs = startedAt ? Math.max(0, now - new Date(startedAt).getTime()) : 0;
-    await ref.update({
-      status: data.status === 'ringing' ? 'missed' : 'ended',
-      endedAt: FieldValue.serverTimestamp(),
-      durationMs,
-      endedBy: userId,
-    });
-  }
+  await firestore().runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists) throw new ApiError(404, 'call_not_found', 'Call not found');
+    const data = snapshot.data() ?? {};
+    const participants: string[] = Array.isArray(data.participantIds)
+      ? data.participantIds
+      : [];
+    const isGroupCall = data.isGroup === true;
+    const now = Date.now();
+
+    if (action === 'accept') {
+      if (data.status === 'ended' || data.status === 'rejected' || data.status === 'missed') {
+        throw new ApiError(410, 'call_ended', 'This call has ended');
+      }
+      transaction.update(ref, {
+        status: 'active',
+        startedAt: data.startedAt ?? FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return;
+    }
+
+    if (isGroupCall && (action === 'reject' || action === 'end')) {
+      const remaining = participants.filter((id) => id !== userId);
+      if (remaining.length === 0) {
+        const startedAt = toIso(data.startedAt);
+        const durationMs = startedAt ? Math.max(0, now - new Date(startedAt).getTime()) : 0;
+        transaction.update(ref, {
+          participantIds: remaining,
+          status: action === 'reject' ? 'rejected' : data.status === 'ringing' ? 'missed' : 'ended',
+          endedAt: FieldValue.serverTimestamp(),
+          durationMs,
+          endedBy: userId,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } else {
+        transaction.update(ref, {
+          participantIds: remaining,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    if (action === 'reject') {
+      transaction.update(ref, {
+        status: 'rejected',
+        endedAt: FieldValue.serverTimestamp(),
+        endedBy: userId,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } else if (action === 'missed') {
+      transaction.update(ref, {
+        status: 'missed',
+        endedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } else if (action === 'end') {
+      const startedAt = toIso(data.startedAt);
+      const durationMs = startedAt ? Math.max(0, now - new Date(startedAt).getTime()) : 0;
+      transaction.update(ref, {
+        status: data.status === 'ringing' ? 'missed' : 'ended',
+        endedAt: FieldValue.serverTimestamp(),
+        durationMs,
+        endedBy: userId,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+  });
   const saved = await ref.get();
   return mapCall(callId, saved.data() ?? {});
 }

@@ -1,10 +1,19 @@
 import { Router } from 'express';
+import multer from 'multer';
+import { v2 as cloudinary } from 'cloudinary';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ApiError } from '../lib/errors.js';
 import { asyncHandler } from '../lib/async_handler.js';
+import { getEnv } from '../lib/env.js';
+import { isCloudinaryConfigured } from '../lib/media.js';
 import { requireSession } from '../middleware/auth.js';
 import {
   CreateUserProfileSchema,
   DeviceTokenSchema,
+  PreciseLocationSchema,
   UpdateProfileSchema,
   UsernameSchema,
 } from '../schemas/auth_schemas.js';
@@ -12,12 +21,80 @@ import {
   addDeviceToken,
   createGoogleUserProfile,
   createUserProfile,
+  getPrivateLocationStatus,
   getUserProfile,
   isUsernameAvailable,
+  removePrivatePlayerLocation,
+  savePrivatePlayerLocation,
   updateUserProfile,
 } from '../services/user_service.js';
+import { getPublicPlayerProfile, searchPlayers } from '../services/player_search.js';
+import { findNearbyPlayers } from '../services/nearby_player_service.js';
 
 export const userRouter = Router();
+
+const avatarUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!file.mimetype.startsWith('image/')) {
+      cb(new ApiError(400, 'invalid_file_type', 'Only image uploads are allowed'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+/**
+ * POST /api/me/avatar — uploads the signed-in user's profile picture to
+ * Cloudinary (or local storage when Cloudinary is not configured).
+ */
+userRouter.post(
+  '/me/avatar',
+  requireSession,
+  avatarUpload.single('file'),
+  asyncHandler(async (req, res) => {
+    const file = req.file;
+    if (!file) throw new ApiError(400, 'file_required', 'Attach an image as `file`');
+
+    if (!isCloudinaryConfigured()) {
+      const uploadsRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'uploads', 'avatars');
+      mkdirSync(uploadsRoot, { recursive: true });
+      const extension = extname(file.originalname || '').slice(0, 10) || '.jpg';
+      const filename = `${Date.now()}_${randomUUID().slice(0, 8)}${extension}`;
+      writeFileSync(join(uploadsRoot, filename), file.buffer);
+      const base = `${req.protocol}://${req.get('host')}`;
+      res.status(201).json({ ok: true, data: { url: `${base}/uploads/avatars/${filename}` } });
+      return;
+    }
+
+    const env = getEnv();
+    if (env.CLOUDINARY_URL) cloudinary.config({ secure: true });
+    else
+      cloudinary.config({
+        cloud_name: env.CLOUDINARY_CLOUD_NAME,
+        api_key: env.CLOUDINARY_API_KEY,
+        api_secret: env.CLOUDINARY_API_SECRET,
+        secure: true,
+      });
+
+    const uploaded = await new Promise<{ secure_url: string }>((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { folder: 'ffx-axis/avatars', resource_type: 'image', width: 512, crop: 'limit' },
+        (error, result) => {
+          if (error || !result) {
+            reject(new ApiError(502, 'upload_failed', error?.message ? `Upload failed: ${error.message}` : 'Upload failed'));
+            return;
+          }
+          resolve({ secure_url: result.secure_url });
+        },
+      );
+      stream.end(file.buffer);
+    });
+
+    res.status(201).json({ ok: true, data: { url: uploaded.secure_url } });
+  }),
+);
 
 /** GET /api/usernames/:username/availability — registration form pre-check. */
 userRouter.get(
@@ -26,6 +103,49 @@ userRouter.get(
     const username = UsernameSchema.parse(req.params.username);
     const available = await isUsernameAvailable(username);
     res.json({ ok: true, data: { available } });
+  }),
+);
+
+/**
+ * GET /api/players/search?q= — low-read player search by username, game UID,
+ * IGN or real name (indexed queries on `playerSearch`, paged 20 results).
+ */
+userRouter.get(
+  '/players/search',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const query = typeof req.query.q === 'string' ? req.query.q : '';
+    const rawCursor = req.query.cursor;
+    if (rawCursor !== undefined && typeof rawCursor !== 'string') {
+      throw new ApiError(400, 'invalid_search_cursor', 'Search cursor is invalid');
+    }
+    const page = await searchPlayers(query, req.session!.sub, rawCursor);
+    res.json({ ok: true, data: page });
+  }),
+);
+
+/** GET /api/players/nearby — finds opted-in players within 10 km. */
+userRouter.get(
+  '/players/nearby',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const rawCursor = req.query.cursor;
+    if (rawCursor !== undefined && typeof rawCursor !== 'string') {
+      throw new ApiError(400, 'invalid_nearby_cursor', 'Nearby search cursor is invalid');
+    }
+    const page = await findNearbyPlayers(req.session!.sub, rawCursor);
+    res.json({ ok: true, data: page });
+  }),
+);
+
+/** GET /api/players/:uid — public player profile (no secrets / private fields). */
+userRouter.get(
+  '/players/:uid',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const profile = await getPublicPlayerProfile(req.params.uid ?? '');
+    if (!profile) throw new ApiError(404, 'player_not_found', 'Player not found');
+    res.json({ ok: true, data: { player: profile } });
   }),
 );
 
@@ -87,6 +207,37 @@ userRouter.post(
     const { token } = DeviceTokenSchema.parse(req.body);
     await addDeviceToken(req.session!.sub, token);
     res.json({ ok: true, data: { saved: true } });
+  }),
+);
+
+/** GET /api/me/location — returns location-sharing status, never coordinates. */
+userRouter.get(
+  '/me/location',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const location = await getPrivateLocationStatus(req.session!.sub);
+    res.json({ ok: true, data: { location } });
+  }),
+);
+
+/** POST /api/me/location — stores exact coordinates in a private backend record. */
+userRouter.post(
+  '/me/location',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const input = PreciseLocationSchema.parse(req.body);
+    const location = await savePrivatePlayerLocation(req.session!.sub, input);
+    res.json({ ok: true, data: { location } });
+  }),
+);
+
+/** DELETE /api/me/location — disables nearby matching for this user. */
+userRouter.delete(
+  '/me/location',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    await removePrivatePlayerLocation(req.session!.sub);
+    res.json({ ok: true, data: { removed: true } });
   }),
 );
 

@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from '../components/ScreenHeader';
+import { ChatBackground } from '../components/ChatBackground';
 import { createGroup, searchChatUsers } from '../services/chatService';
 import { colors, radius, spacing, typography } from '../theme/tokens';
 import type { MainStackParamList } from '../navigation/types';
@@ -88,8 +89,9 @@ export default function NewGroupScreen() {
   const selectedList = Object.values(selected);
 
   return (
-    <SafeAreaView style={styles.root} edges={['top']}>
-      <ScreenHeader title="New Group" subtitle="Create a group chat" />
+    <ChatBackground>
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <ScreenHeader title="New Group" subtitle="Create a group chat" />
       <FlatList
         data={users}
         keyExtractor={(u) => u.uid}
@@ -197,12 +199,13 @@ export default function NewGroupScreen() {
           );
         }}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </ChatBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
+  root: { flex: 1, backgroundColor: 'transparent' },
   list: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxxl, gap: spacing.sm },
   field: {
     flexDirection: 'row',

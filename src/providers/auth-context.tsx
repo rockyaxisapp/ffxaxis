@@ -34,7 +34,9 @@ import {
 import { friendlyAuthError } from '../utils/errors';
 import { configureNotificationHandler, registerForPushNotifications } from '../services/pushNotifications';
 import { registerChatPushToken } from '../services/chatService';
-import { chatRealtime } from '../services/chatRealtime';
+import { chatRealtime, type RealtimeEvent } from '../services/chatRealtime';
+import { navigateToIncomingCall } from '../navigation/navigationRef';
+import type { CallSession } from '../types/chat';
 import type { LoginInput, RegisterInput } from '../types/auth';
 import type { UserProfile } from '../types/user';
 
@@ -127,6 +129,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       chatRealtime.disconnect();
     };
+  }, [sessionUid]);
+
+  // App-wide incoming call listener: opens the Call screen (ringing UI) no
+  // matter which tab/screen is focused when a call arrives.
+  useEffect(() => {
+    if (!sessionUid) return;
+    const unsubscribe = chatRealtime.addListener((event: RealtimeEvent) => {
+      if (event.type !== 'call' || event.event !== 'ringing') return;
+      const call = event.call as CallSession;
+      if (!call || call.callerId === sessionUid) return;
+      navigateToIncomingCall({
+        callId: call.id,
+        kind: call.kind,
+        isGroup: call.isGroup,
+        conversationId: call.conversationId,
+        role: 'callee',
+        peerName: call.callerName ?? 'FFx Axis user',
+      });
+    });
+    return unsubscribe;
   }, [sessionUid]);
 
   // Restore the persisted backend session once on launch, then verify the

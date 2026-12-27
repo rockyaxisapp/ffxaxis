@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -85,26 +85,9 @@ export default function ChatsScreen() {
     refresh,
     markRead,
     settings,
-    incomingCall,
-    clearIncomingCall,
   } = useChats();
 
   const [seenOnFocus, setSeenOnFocus] = useState(false);
-
-  // Navigate to the call screen when an incoming call rings.
-  useEffect(() => {
-    if (!incomingCall) return;
-    const call = incomingCall;
-    clearIncomingCall();
-    navigation.navigate('Call', {
-      callId: call.id,
-      kind: call.kind,
-      isGroup: call.isGroup,
-      conversationId: call.conversationId,
-      role: 'callee',
-      peerName: call.callerName ?? call.conversationId,
-    });
-  }, [incomingCall, clearIncomingCall, navigation]);
 
   // Refresh the list whenever the tab regains focus (e.g. back from a chat).
   useFocusEffect(
@@ -130,7 +113,13 @@ export default function ChatsScreen() {
 
   const openConversation = (conversation: ConversationSummary) => {
     markRead(conversation.id);
-    navigation.navigate('Conversation', { conversationId: conversation.id, title: conversation.title });
+    navigation.navigate('Conversation', {
+      conversationId: conversation.id,
+      title: conversation.title,
+      otherUserId: conversation.otherUser?.uid,
+      otherUserAvatar: conversation.otherUser?.avatar ?? conversation.picture,
+      isGroup: conversation.type === 'group',
+    });
   };
 
   const presenceFor = (conversation: ConversationSummary): PresenceState | null =>

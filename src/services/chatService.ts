@@ -1,5 +1,4 @@
-import { apiRequest, getSessionToken } from './apiClient';
-import { Platform } from 'react-native';
+import { apiRequest, getApiBaseUrl, getSessionToken } from './apiClient';
 import type {
   CallSession,
   CallToken,
@@ -274,6 +273,13 @@ export async function fetchCallHistory(): Promise<CallSession[]> {
   return data.calls;
 }
 
+export async function fetchActiveGroupCall(conversationId: string): Promise<CallSession | null> {
+  const data = await apiRequest<{ call: CallSession | null }>(
+    `/api/calls/conversations/${encodeURIComponent(conversationId)}/active`,
+  );
+  return data.call;
+}
+
 /* ---------------------------- privacy & safety ----------------------------- */
 
 export async function fetchPrivacy(): Promise<PrivacySettings> {
@@ -340,13 +346,6 @@ export interface UploadedMedia {
   width?: number;
   height?: number;
   durationMs?: number;
-}
-
-function getApiBaseUrl(): string {
-  const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, '');
-  if (Platform.OS === 'android') return 'http://10.0.2.2:8080';
-  return 'http://localhost:8080';
 }
 
 /**

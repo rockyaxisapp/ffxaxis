@@ -61,7 +61,7 @@ export interface StoreProduct {
   price: number;
   currency: string;
   coverImageUrl: string;
-  previewImageUrls: string[];
+  previewVideoUrl: string;
   downloadUrl: string;
   purchaseUrl: string;
   compatibility: string;
@@ -70,6 +70,19 @@ export interface StoreProduct {
   instructions: string;
   tags: string[];
   isPublished: boolean;
+}
+
+export interface CustomHud {
+  id: string;
+  youtuberName: string;
+  profileImageUrl: string;
+  server: string;
+  hudCode: string;
+  description: string;
+  note: string;
+  isPublished: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface AppSettings {

@@ -23,7 +23,9 @@ import {
   editComment,
   getAnnouncement,
   getCommunitySettings,
+  getJoinUsLinks,
   getCreator,
+  getMyReactions,
   getNotificationPreferences,
   getMyReaction,
   listAnnouncements,
@@ -61,9 +63,18 @@ function actingUser(req: Express.Request): ActingUser {
 /* ---------------------------------------------------------------- */
 
 communityRouter.get(
+  '/join-us-links',
+  requireSession,
+  asyncHandler(async (_req, res) => {
+    res.json({ ok: true, data: { links: await getJoinUsLinks() } });
+  }),
+);
+
+communityRouter.get(
   '/announcements',
   requireSession,
   asyncHandler(async (req, res) => {
+    const user = actingUser(req);
     // Publish any due scheduled announcements before listing.
     await publishDueScheduled().catch(() => 0);
     const query = AnnouncementListQuerySchema.parse(req.query);
@@ -74,8 +85,16 @@ communityRouter.get(
       cursor: query.cursor,
       featured: query.featured === undefined ? undefined : query.featured === 'true',
     });
-    const [categories, settings] = await Promise.all([listCategories(false), getCommunitySettings()]);
-    res.json({ ok: true, data: { ...result, categories, settings } });
+    const [categories, settings, reactionByAnnouncement] = await Promise.all([
+      listCategories(false),
+      getCommunitySettings(),
+      getMyReactions(result.announcements.map((announcement) => announcement.id), user.uid),
+    ]);
+    const announcements = result.announcements.map((announcement) => ({
+      ...announcement,
+      myReaction: reactionByAnnouncement[announcement.id] ?? null,
+    }));
+    res.json({ ok: true, data: { ...result, announcements, categories, settings } });
   }),
 );
 

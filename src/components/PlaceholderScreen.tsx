@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from './ScreenHeader';
@@ -10,14 +11,32 @@ export function TabPage({
   title,
   subtitle,
   children,
+  showSignOut,
+  leadingIcon,
+  titleColor,
+  subtitleColor,
+  brandedHeader,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
+  showSignOut?: boolean;
+  leadingIcon?: keyof typeof Ionicons.glyphMap;
+  titleColor?: string;
+  subtitleColor?: string;
+  brandedHeader?: boolean;
 }) {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScreenHeader title={title} subtitle={subtitle} />
+      <ScreenHeader
+        title={title}
+        subtitle={subtitle}
+        showSignOut={showSignOut}
+        leadingIcon={leadingIcon}
+        titleColor={titleColor}
+        subtitleColor={subtitleColor}
+        brandedHeader={brandedHeader}
+      />
       {children}
     </SafeAreaView>
   );

@@ -22,13 +22,29 @@ export type RootStackParamList = {
 export type MainStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList>;
   ProductDetail: { productId: string };
+  PostsFeed: undefined;
+  AppSettings: undefined;
+  CustomHud: undefined;
+  JoinUs: undefined;
+  Support: undefined;
   AnnouncementDetail: { announcementId: string };
   CreatorProfile: { creatorId: string };
-  Conversation: { conversationId: string; title: string; otherUserId?: string; isGroup?: boolean };
+  Conversation: {
+    conversationId: string;
+    title: string;
+    otherUserId?: string;
+    otherUserAvatar?: string;
+    isGroup?: boolean;
+  };
   NewChat: undefined;
   NewGroup: undefined;
   GroupInfo: { conversationId: string };
   UserProfile: { userId: string };
+  EditProfile: undefined;
+  SearchPlayers: undefined;
+  NearbyPlayers: undefined;
+  FindTeammates: undefined;
+  PublicProfile: { uid: string };
   Call: {
     callId: string;
     kind: 'voice' | 'video';

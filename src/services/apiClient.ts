@@ -13,6 +13,7 @@ interface ApiFailure {
   error?: {
     code?: string;
     message?: string;
+    details?: { field?: string; message?: string }[];
   };
 }
 
@@ -44,9 +45,18 @@ const SESSION_STORAGE_KEY = 'ffx.session.v1';
 let session: StoredSession | null = null;
 let restorePromise: Promise<void> | null = null;
 
-function getBaseUrl(): string {
+export function getApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, '');
+  if (configured) {
+    const baseUrl = configured.replace(/\/+$/, '');
+    if (__DEV__ && Platform.OS === 'android') {
+      return baseUrl.replace(
+        /^(https?:\/\/)(localhost|127\.0\.0\.1)(?=[:/]|$)/i,
+        (_match: string, protocol: string) => `${protocol}10.0.2.2`,
+      );
+    }
+    return baseUrl;
+  }
 
   if (__DEV__) {
     if (Platform.OS === 'android') return 'http://10.0.2.2:8080';
@@ -88,8 +98,16 @@ async function readApiData<T>(response: Response): Promise<T> {
     const envelope = payload as ApiSuccess<T> | ApiFailure;
     if (response.ok && envelope.ok) return envelope.data;
     if (!envelope.ok) {
+      const details = envelope.error?.details?.filter(
+        (detail): detail is { field: string; message: string } =>
+          typeof detail.field === 'string' && typeof detail.message === 'string',
+      ) ?? [];
+      const detailMessage = details
+        .map(({ field, message }) => `${field}: ${message}`)
+        .join('; ');
+      const message = envelope.error?.message ?? 'The backend request failed.';
       throw new ApiClientError(
-        envelope.error?.message ?? 'The backend request failed.',
+        detailMessage ? `${message} (${detailMessage})` : message,
         envelope.error?.code ?? 'request_failed',
         response.status,
       );
@@ -195,7 +213,7 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const authenticated = options.authenticated !== false;
   const method = options.method ?? 'GET';
-  const url = `${getBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
+  const url = `${getApiBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
 
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';

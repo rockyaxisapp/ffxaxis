@@ -12,6 +12,7 @@ import {
   listRamCategories,
   recordDeviceProfile,
 } from '../services/sensi_service.js';
+import { listCustomHuds } from '../services/custom_hud_service.js';
 
 export const sensiRouter = Router();
 
@@ -67,6 +68,16 @@ sensiRouter.get(
         serverTime: new Date().toISOString(),
       },
     });
+  }),
+);
+
+/** GET /api/sensi/custom-huds — published creator HUD codes. */
+sensiRouter.get(
+  '/custom-huds',
+  requireSession,
+  asyncHandler(async (_req, res) => {
+    const customHuds = await listCustomHuds(false);
+    res.json({ ok: true, data: { customHuds } });
   }),
 );
 

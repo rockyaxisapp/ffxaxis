@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -15,7 +14,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAppDialog } from '../components/AppDialog';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { ChatBackground } from '../components/ChatBackground';
 import { useAuth } from '../hooks/useAuth';
 import {
   addGroupMembers,
@@ -37,6 +38,7 @@ type Nav = NativeStackNavigationProp<MainStackParamList, 'GroupInfo'>;
 type Route = RouteProp<MainStackParamList, 'GroupInfo'>;
 
 export default function GroupInfoScreen() {
+  const { showDialog } = useAppDialog();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { conversationId } = route.params;
@@ -130,7 +132,7 @@ export default function GroupInfoScreen() {
   };
 
   const removeMember = (userId: string) => {
-    Alert.alert('Remove member', 'Remove this member from the group?', [
+    showDialog('Remove member', 'Remove this member from the group?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove',
@@ -157,7 +159,7 @@ export default function GroupInfoScreen() {
   };
 
   const transfer = (userId: string) => {
-    Alert.alert('Transfer ownership', 'Make this member the new group owner?', [
+    showDialog('Transfer ownership', 'Make this member the new group owner?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Transfer',
@@ -174,7 +176,7 @@ export default function GroupInfoScreen() {
   };
 
   const leave = () => {
-    Alert.alert('Leave group', 'Are you sure you want to leave this group?', [
+    showDialog('Leave group', 'Are you sure you want to leave this group?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Leave',
@@ -192,7 +194,7 @@ export default function GroupInfoScreen() {
   };
 
   const destroy = () => {
-    Alert.alert('Delete group', 'This closes the group for everyone. Continue?', [
+    showDialog('Delete group', 'This closes the group for everyone. Continue?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -211,27 +213,32 @@ export default function GroupInfoScreen() {
 
   if (loading && !details) {
     return (
-      <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="Group Info" subtitle="Loading…" />
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.primaryBright} />
-        </View>
-      </SafeAreaView>
+      <ChatBackground>
+        <SafeAreaView style={styles.root} edges={['top']}>
+          <ScreenHeader title="Group Info" subtitle="Loading…" />
+          <View style={styles.center}>
+            <ActivityIndicator color={colors.primaryBright} />
+          </View>
+        </SafeAreaView>
+      </ChatBackground>
     );
   }
   if (!details || !group) {
     return (
-      <SafeAreaView style={styles.root} edges={['top']}>
-        <ScreenHeader title="Group Info" subtitle="Unavailable" />
-        <View style={styles.center}>
-          <Text style={styles.errorText}>{error ?? 'Group not found.'}</Text>
-        </View>
-      </SafeAreaView>
+      <ChatBackground>
+        <SafeAreaView style={styles.root} edges={['top']}>
+          <ScreenHeader title="Group Info" subtitle="Unavailable" />
+          <View style={styles.center}>
+            <Text style={styles.errorText}>{error ?? 'Group not found.'}</Text>
+          </View>
+        </SafeAreaView>
+      </ChatBackground>
     );
   }
 
   return (
-    <SafeAreaView style={styles.root} edges={['top']}>
+    <ChatBackground>
+      <SafeAreaView style={styles.root} edges={['top']}>
       <ScreenHeader title={group.name} subtitle={group.isOfficial ? 'Official group' : 'Group info'} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -405,7 +412,8 @@ export default function GroupInfoScreen() {
           </Pressable>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
+      </SafeAreaView>
+    </ChatBackground>
   );
 }
 
@@ -419,7 +427,7 @@ function SettingRow({ label, value, onPress }: { label: string; value: string; o
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
+  root: { flex: 1, backgroundColor: 'transparent' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
   content: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxxl, gap: spacing.md },
   errorText: { color: colors.danger, fontSize: typography.small.fontSize },

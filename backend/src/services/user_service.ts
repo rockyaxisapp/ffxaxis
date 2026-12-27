@@ -3,10 +3,58 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
 import { ApiError } from '../lib/errors.js';
 import { firestore } from '../lib/firebase.js';
-import type { CreateUserProfileInput, UpdateProfileInput } from '../schemas/auth_schemas.js';
+import { syncPlayerSearch } from './player_search.js';
+import type {
+  CreateUserProfileInput,
+  PreciseLocationInput,
+  UpdateProfileInput,
+} from '../schemas/auth_schemas.js';
 
 export type UserRole = 'user' | 'admin' | 'moderator';
 export type AuthProvider = 'google' | 'password' | 'unknown';
+
+export interface SocialLinks {
+  youtube: string;
+  youtubeHandle: string;
+  tiktok: string;
+  tiktokHandle: string;
+  facebook: string;
+  facebookHandle: string;
+  instagram: string;
+  instagramHandle: string;
+  twitter: string;
+  discord: string;
+}
+
+const EMPTY_SOCIALS: SocialLinks = {
+  youtube: '',
+  youtubeHandle: '',
+  tiktok: '',
+  tiktokHandle: '',
+  facebook: '',
+  facebookHandle: '',
+  instagram: '',
+  instagramHandle: '',
+  twitter: '',
+  discord: '',
+};
+
+function mapSocials(value: unknown): SocialLinks {
+  const data = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const str = (key: keyof SocialLinks) => String(data[key] ?? '');
+  return {
+    youtube: str('youtube'),
+    youtubeHandle: str('youtubeHandle'),
+    tiktok: str('tiktok'),
+    tiktokHandle: str('tiktokHandle'),
+    facebook: str('facebook'),
+    facebookHandle: str('facebookHandle'),
+    instagram: str('instagram'),
+    instagramHandle: str('instagramHandle'),
+    twitter: str('twitter'),
+    discord: str('discord'),
+  };
+}
 
 export interface UserProfile {
   uid: string;
@@ -17,10 +65,19 @@ export interface UserProfile {
   ign: string;
   gameUid: string;
   gameRegion: string;
+  gameLevel: string;
+  gender: string;
   profileImageUrl: string;
   photoUrl: string;
   role: UserRole;
   bio: string;
+  country: string;
+  language: string;
+  address: string;
+  contactPhone: string;
+  contactEmail: string;
+  socials: SocialLinks;
+  deviceName: string;
   provider: AuthProvider;
   createdAt: string | null;
   updatedAt: string | null;
@@ -30,6 +87,13 @@ export interface UserProfile {
 
 const USERS = 'users';
 const USERNAMES = 'usernames';
+export const PRIVATE_PLAYER_LOCATIONS = 'privatePlayerLocations';
+
+export interface PrivateLocationStatus {
+  enabled: boolean;
+  accuracyMeters: number | null;
+  updatedAt: string | null;
+}
 
 function toIso(value: unknown): string | null {
   if (value instanceof Timestamp) return value.toDate().toISOString();
@@ -57,11 +121,20 @@ function mapProfile(uid: string, data: Record<string, unknown>): UserProfile {
     ign: String(data.ign ?? ''),
     gameUid: String(data.gameUid ?? ''),
     gameRegion: String(data.gameRegion ?? ''),
+    gameLevel: String(data.gameLevel ?? ''),
+    gender: String(data.gender ?? 'Prefer not to say'),
     profileImageUrl,
     photoUrl: profileImageUrl,
     role:
       data.role === 'admin' || data.role === 'moderator' ? data.role : 'user',
     bio: String(data.bio ?? ''),
+    country: String(data.country ?? ''),
+    language: String(data.language ?? ''),
+    address: String(data.address ?? ''),
+    contactPhone: String(data.contactPhone ?? ''),
+    contactEmail: String(data.contactEmail ?? ''),
+    socials: mapSocials(data.socials),
+    deviceName: String(data.deviceName ?? ''),
     provider: mapProvider(data.provider),
     createdAt: toIso(data.createdAt),
     updatedAt: toIso(data.updatedAt),
@@ -72,6 +145,39 @@ function mapProfile(uid: string, data: Record<string, unknown>): UserProfile {
 
 function userRef(uid: string) {
   return firestore().collection(USERS).doc(uid);
+}
+
+function privateLocationRef(uid: string) {
+  return firestore().collection(PRIVATE_PLAYER_LOCATIONS).doc(uid);
+}
+
+export async function getPrivateLocationStatus(uid: string): Promise<PrivateLocationStatus> {
+  const snapshot = await privateLocationRef(uid).get();
+  if (!snapshot.exists) {
+    return { enabled: false, accuracyMeters: null, updatedAt: null };
+  }
+
+  const data = snapshot.data() ?? {};
+  return {
+    enabled: true,
+    accuracyMeters: typeof data.accuracyMeters === 'number' ? data.accuracyMeters : null,
+    updatedAt: toIso(data.updatedAt),
+  };
+}
+
+export async function savePrivatePlayerLocation(
+  uid: string,
+  location: PreciseLocationInput,
+): Promise<PrivateLocationStatus> {
+  await privateLocationRef(uid).set({
+    ...location,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return getPrivateLocationStatus(uid);
+}
+
+export async function removePrivatePlayerLocation(uid: string): Promise<void> {
+  await privateLocationRef(uid).delete();
 }
 
 function usernameRef(username: string) {
@@ -123,6 +229,7 @@ export async function ensureUserProfile(params: {
         provider: incomingProvider,
         role: 'user',
         bio: '',
+        gender: 'Prefer not to say',
         createdAt: now,
         updatedAt: now,
         isActive: true,
@@ -210,6 +317,8 @@ export async function createUserProfile(
         ign: input.ign,
         gameUid: input.gameUid,
         gameRegion: input.gameRegion,
+        gameLevel: input.gameLevel ?? '',
+        gender: current?.gender ?? 'Prefer not to say',
         profileImageUrl: input.profileImageUrl,
         photoUrl: input.profileImageUrl,
         role: current?.role ?? 'user',
@@ -226,6 +335,17 @@ export async function createUserProfile(
 
   const profile = await getUserProfile(uid);
   if (!profile) throw new Error('User profile could not be loaded after registration');
+  await syncPlayerSearch({
+    uid,
+    username: profile.username,
+    realName: profile.realName,
+    ign: profile.ign,
+    gameUid: profile.gameUid,
+    gameLevel: profile.gameLevel,
+    gameRegion: profile.gameRegion,
+    avatar: profile.profileImageUrl,
+    gender: profile.gender,
+  });
   return profile;
 }
 
@@ -252,6 +372,7 @@ export async function createIncompleteProfile(
       photoUrl: '',
       role: 'user',
       bio: '',
+      gender: 'Prefer not to say',
       provider: 'unknown',
       createdAt: now,
       updatedAt: now,
@@ -320,6 +441,7 @@ export async function createGoogleUserProfile(params: {
           photoUrl: params.photoUrl,
           role: 'user',
           bio: '',
+          gender: 'Prefer not to say',
           provider: 'google',
           createdAt: now,
           updatedAt: now,
@@ -330,6 +452,17 @@ export async function createGoogleUserProfile(params: {
 
       const profile = await getUserProfile(params.uid);
       if (!profile) throw new Error('Google profile could not be loaded after creation');
+      await syncPlayerSearch({
+        uid: params.uid,
+        username: profile.username,
+        realName: profile.realName,
+        ign: profile.ign,
+        gameUid: profile.gameUid,
+        gameLevel: profile.gameLevel,
+        gameRegion: profile.gameRegion,
+        avatar: profile.profileImageUrl,
+        gender: profile.gender,
+      });
       return profile;
     } catch (err) {
       if (!(err instanceof ApiError) || err.code !== 'username_taken') throw err;
@@ -346,18 +479,92 @@ export async function updateUserProfile(
   const ref = userRef(uid);
   const snapshot = await ref.get();
   if (!snapshot.exists) return null;
+  const current = snapshot.data() ?? {};
 
   const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp() };
   if (updates.displayName !== undefined) {
     patch.realName = updates.displayName;
     patch.displayName = updates.displayName;
   }
+  if (updates.realName !== undefined) {
+    patch.realName = updates.realName;
+    patch.displayName = updates.realName;
+  }
+  if (updates.email !== undefined) patch.email = updates.email;
   if (updates.ign !== undefined) patch.ign = updates.ign;
   if (updates.gameUid !== undefined) patch.gameUid = updates.gameUid;
+  if (updates.gameRegion !== undefined) patch.gameRegion = updates.gameRegion;
+  if (updates.gameLevel !== undefined) patch.gameLevel = updates.gameLevel;
+  if (updates.gender !== undefined) patch.gender = updates.gender;
+  if (updates.country !== undefined) patch.country = updates.country;
+  if (updates.language !== undefined) patch.language = updates.language;
   if (updates.bio !== undefined) patch.bio = updates.bio;
+  if (updates.address !== undefined) patch.address = updates.address;
+  if (updates.contactPhone !== undefined) patch.contactPhone = updates.contactPhone;
+  if (updates.contactEmail !== undefined) patch.contactEmail = updates.contactEmail;
+  if (updates.deviceName !== undefined) patch.deviceName = updates.deviceName;
+  if (updates.profileImageUrl !== undefined) {
+    patch.profileImageUrl = updates.profileImageUrl;
+    patch.photoUrl = updates.profileImageUrl;
+  }
+  if (updates.socials !== undefined) {
+    patch.socials = { ...EMPTY_SOCIALS, ...(current.socials ?? {}), ...updates.socials };
+  }
+
+  // Username change: reserve the new name transactionally and release the old one.
+  if (updates.username !== undefined) {
+    const nextUsername = updates.username.trim().toLowerCase();
+    const prevUsername = String(current.username ?? '').trim().toLowerCase();
+    if (nextUsername !== prevUsername) {
+      const newRef = usernameRef(nextUsername);
+      const oldRef = prevUsername ? usernameRef(prevUsername) : null;
+      const db = firestore();
+      await db.runTransaction(async (transaction) => {
+        const nextSnap = await transaction.get(newRef);
+        if (nextSnap.exists && nextSnap.data()?.uid !== uid) {
+          throw new ApiError(409, 'username_taken', 'That username is already taken');
+        }
+        transaction.set(newRef, { uid, username: nextUsername, createdAt: FieldValue.serverTimestamp() });
+        if (oldRef && prevUsername !== nextUsername) {
+          const oldSnap = await transaction.get(oldRef);
+          if (oldSnap.exists && oldSnap.data()?.uid === uid) transaction.delete(oldRef);
+        }
+        transaction.update(ref, { ...patch, username: nextUsername });
+      });
+      const updated = await getUserProfile(uid);
+      if (updated) {
+        await syncPlayerSearch({
+          uid,
+          username: updated.username,
+          realName: updated.realName,
+          ign: updated.ign,
+          gameUid: updated.gameUid,
+          gameLevel: updated.gameLevel,
+          gameRegion: updated.gameRegion,
+          avatar: updated.profileImageUrl,
+          gender: updated.gender,
+        });
+      }
+      return updated;
+    }
+  }
 
   await ref.update(patch);
-  return getUserProfile(uid);
+  const updated = await getUserProfile(uid);
+  if (updated) {
+    await syncPlayerSearch({
+      uid,
+      username: updated.username,
+      realName: updated.realName,
+      ign: updated.ign,
+      gameUid: updated.gameUid,
+      gameLevel: updated.gameLevel,
+      gameRegion: updated.gameRegion,
+      avatar: updated.profileImageUrl,
+      gender: updated.gender,
+    });
+  }
+  return updated;
 }
 
 export async function addDeviceToken(uid: string, token: string): Promise<void> {

@@ -56,6 +56,12 @@ class ChatRealtime {
     const base = getWsUrl();
     if (!base) return;
 
+    // Idempotent: a socket already connecting/open must not be replaced, otherwise
+    // in-flight events (e.g. an incoming call) on the first socket would be lost.
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
     this.closed = false;
     try {
       this.ws = new WebSocket(`${base}?token=${encodeURIComponent(token)}`);

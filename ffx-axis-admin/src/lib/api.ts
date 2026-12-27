@@ -78,8 +78,8 @@ export async function apiRequest<T>(
   return payload.data as T;
 }
 
-/** Uploads an image file to the backend, which forwards it to Cloudinary. */
-export async function uploadImage(file: File): Promise<{ url: string; publicId: string }> {
+/** Uploads product media to the backend, which forwards it to Cloudinary. */
+async function uploadFile(file: File, type: 'image' | 'media'): Promise<{ url: string; publicId: string }> {
   const token = getToken();
   if (!token) throw new ApiError('Please sign in.', 'auth_required', 401);
 
@@ -88,7 +88,7 @@ export async function uploadImage(file: File): Promise<{ url: string; publicId: 
 
   let response: Response;
   try {
-    response = await fetch(`${API_URL}/api/admin/uploads/image`, {
+    response = await fetch(`${API_URL}/api/admin/uploads/${type}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       body: form,
@@ -102,4 +102,12 @@ export async function uploadImage(file: File): Promise<{ url: string; publicId: 
     throw new ApiError(payload?.error?.message ?? 'Upload failed', payload?.error?.code ?? 'upload_failed', response.status);
   }
   return payload.data!;
+}
+
+export async function uploadImage(file: File): Promise<{ url: string; publicId: string }> {
+  return uploadFile(file, 'image');
+}
+
+export async function uploadMedia(file: File): Promise<{ url: string; publicId: string }> {
+  return uploadFile(file, 'media');
 }

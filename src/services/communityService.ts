@@ -5,9 +5,15 @@ import type {
   CommunityCategory,
   CommunitySettings,
   CreatorProfile,
+  JoinUsSocialLink,
   NotificationPreferences,
   ReactionType,
 } from '../types/community';
+
+export async function fetchJoinUsLinks(): Promise<JoinUsSocialLink[]> {
+  const data = await apiRequest<{ links: JoinUsSocialLink[] }>('/api/community/join-us-links');
+  return data.links;
+}
 
 export interface AnnouncementPage {
   announcements: Announcement[];
