@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # FFx Axis
 
 FFx Axis is a React Native app built with Expo, backed by an Express API using
@@ -119,3 +120,6 @@ cd backend
 npm run typecheck
 npm test
 ```
+=======
+# ffxaxis-backend
+>>>>>>> b16e28a631a42a788fc301ad64e2239ebb64922f
