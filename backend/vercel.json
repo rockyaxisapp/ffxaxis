@@ -7,6 +7,10 @@
     "api/index.ts": {
       "maxDuration": 30,
       "memory": 1024
+    },
+    "src/app.ts": {
+      "maxDuration": 30,
+      "memory": 1024
     }
   }
 }

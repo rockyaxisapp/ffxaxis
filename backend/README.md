@@ -174,8 +174,16 @@ and Admin SDK operations on the backend.
 
 ### Vercel
 
-Vercel detects the Express app at `api/index.ts` and runs the whole app as one
-Vercel Function (no rewrites needed). Root directory must be `backend`.
+Vercel detects the Express app (its detector scans `app|index|server` at the
+project root and under `src/`) and runs the whole app as one Vercel Function
+(no rewrites needed). Root directory must be `backend`.
+
+**Entry points:** Vercel's detector picked `src/app.ts` first, so `src/app.ts`
+now exposes a default request-handler export (`export default vercelHandler`) in
+addition to the named `createApp()` used by tests and `src/index.ts`.
+`api/index.ts` re-exports the same default as a fallback. If the build ever
+fails with `The default export must be a function or server`, check that the
+detected entry file still has a default export.
 
 1. Import the repository and set the Vercel root directory to `backend`.
 2. Add every variable from `backend/.env.example` in Project → Settings →

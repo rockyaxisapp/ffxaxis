@@ -116,3 +116,20 @@ export function createApp(): Express {
 
   return app;
 }
+
+/**
+ * Vercel Express entry.
+ *
+ * Vercel auto-detects this file (it is in its recognized entry list `src/app.ts`)
+ * and requires a **default export** that is a callable request handler.
+ * `createApp()` is invoked lazily on the first request instead of at module load,
+ * so importing this module never throws on missing env vars during builds/tests.
+ */
+let defaultApp: Express | null = null;
+
+const vercelHandler: (req: unknown, res: unknown) => unknown = (req, res) => {
+  if (!defaultApp) defaultApp = createApp();
+  return (defaultApp as unknown as (request: unknown, response: unknown) => unknown)(req, res);
+};
+
+export default vercelHandler;
