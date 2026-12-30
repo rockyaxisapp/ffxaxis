@@ -82,6 +82,12 @@ export function createApp(): Express {
       data: { status: 'up', service: 'ffx-axis-backend', time: new Date().toISOString() },
     });
   });
+  app.get('/health', (_req, res) => {
+    res.json({
+      ok: true,
+      data: { status: 'up', service: 'ffx-axis-backend', time: new Date().toISOString() },
+    });
+  });
 
   // Local chat media storage (development fallback when Cloudinary is not configured).
   const uploadsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
