@@ -1,0 +1,41 @@
+import { randomUUID } from 'node:crypto';
+import { Timestamp } from 'firebase-admin/firestore';
+import { firestore } from './firebase.js';
+/**
+ * Server-controlled session records.
+ *
+ * Every issued session JWT carries a unique `jti`. A session is only accepted
+ * while its `sessions/{jti}` document exists and has not expired, so logout
+ * can revoke access immediately even though the JWT signature is still valid.
+ */
+const SESSIONS = 'sessions';
+function sessionRef(jti) {
+    return firestore().collection(SESSIONS).doc(jti);
+}
+export async function createSessionRecord(uid, expiresAtMs) {
+    const jti = randomUUID();
+    await sessionRef(jti).create({
+        uid,
+        createdAt: Timestamp.fromMillis(Date.now()),
+        expiresAt: Timestamp.fromMillis(expiresAtMs),
+    });
+    return jti;
+}
+/** Returns the session record if it exists, has not expired and belongs to [uid]. */
+export async function getActiveSession(jti, uid) {
+    const snapshot = await sessionRef(jti).get();
+    if (!snapshot.exists)
+        return null;
+    const data = snapshot.data() ?? {};
+    if (data.uid !== uid)
+        return null;
+    const expiresAt = data.expiresAt instanceof Timestamp ? data.expiresAt.toMillis() : Number(data.expiresAt ?? 0);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now())
+        return null;
+    return { jti, uid, createdAt: Number(data.createdAt ?? 0), expiresAt };
+}
+/** Revokes a session. Safe to call for sessions that do not exist. */
+export async function revokeSession(jti) {
+    await sessionRef(jti).delete();
+}
+//# sourceMappingURL=session_store.js.map

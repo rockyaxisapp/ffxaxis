@@ -1,0 +1,28 @@
+
+> ffx-axis-backend@1.0.0 dev
+> tsx watch src/index.ts
+
+node:events:505
+    throw er; // Unhandled 'error' event
+    ^
+
+Error: listen EADDRINUSE: address already in use :::8080
+    at Server.setupListenHandle [as _listen2] (node:net:2390:16)
+    at listenInCluster (node:net:2499:12)
+    at Server.listen (node:net:2624:7)
+    at app.listen (C:\Users\dcs\Desktop\APP BY ROCKY\backend\node_modules\express\lib\application.js:635:24)
+    at <anonymous> (C:\Users\dcs\Desktop\APP BY ROCKY\backend\src\index.ts:7:20)
+    at ModuleJob.run (node:internal/modules/esm/module_job:569:25)
+    at async node:internal/modules/esm/loader:650:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:105:5)
+Emitted 'error' event on Server instance at:
+    at emitErrorNT (node:net:2478:8)
+    at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+  code: 'EADDRINUSE',
+  errno: -4091,
+  syscall: 'listen',
+  address: '::',
+  port: 8080
+}
+
+Node.js v26.13.0
