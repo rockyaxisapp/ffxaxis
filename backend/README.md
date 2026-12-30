@@ -178,12 +178,19 @@ Vercel detects the Express app (its detector scans `app|index|server` at the
 project root and under `src/`) and runs the whole app as one Vercel Function
 (no rewrites needed). Root directory must be `backend`.
 
-**Entry points:** Vercel's detector picked `src/app.ts` first, so `src/app.ts`
-now exposes a default request-handler export (`export default vercelHandler`) in
-addition to the named `createApp()` used by tests and `src/index.ts`.
-`api/index.ts` re-exports the same default as a fallback. If the build ever
-fails with `The default export must be a function or server`, check that the
-detected entry file still has a default export.
+**Entry points:** Vercel's detector picks `src/app.ts` (it scans `app|index|server`
+under `src/` first). `src/app.ts` therefore exposes a default request-handler
+export (`export default vercelHandler`) in addition to the named `createApp()`
+used by tests and `src/index.ts`.
+
+> **Do NOT create an `api/` folder in this project.** Vercel reserves `/api/*` for
+> filesystem functions in `api/`, which conflicts with the framework-detected
+> Express app and makes every `/api/*` request return Vercel's platform
+> `404 NOT_FOUND` while non-`/api` paths still reach Express. With no `api/`
+> folder, the single detected Express app (`src/app.ts`) serves **all** paths,
+> including `/api/*`. If the build fails with
+> `The default export must be a function or server`, check that `src/app.ts`
+> still has a default export.
 
 1. Import the repository and set the Vercel root directory to `backend`.
 2. Add every variable from `backend/.env.example` in Project → Settings →
@@ -202,9 +209,9 @@ detected entry file still has a default export.
 3. `.env.vercel` (gitignored) is a ready-to-paste copy of all of the above.
 4. Deploy and set the app build's `EXPO_PUBLIC_API_URL` to the HTTPS API URL
    (`https://ffxaxis-backend.vercel.app`).
-5. `api/index.ts` only needs `export default app`; if the build fails with
-   TS2349 on `helmet`/`express-rate-limit`, the namespace-import fix in
-   `src/app.ts` is what makes the type resolution portable across Vercel builds.
+5. If the build fails with TS2349 on `helmet`/`express-rate-limit`, the
+   namespace-import fix in `src/lib/rate_limit.ts` is what makes the type
+   resolution portable across Vercel builds.
    Note: the WebSocket chat gateway (`src/realtime/chat_gateway.ts`) is started
    by `src/index.ts` and does **not** run on Vercel serverless functions — use
    Render (below) if you need realtime WebSocket chat.
