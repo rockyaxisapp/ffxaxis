@@ -1,7 +1,7 @@
-import express, { type Express } from 'express';
+import express, { type Express, type RequestHandler } from 'express';
 import cors from 'cors';
-import * as helmetModule from 'helmet';
 import { rateLimit } from 'express-rate-limit';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allowedOrigins, getEnv } from './lib/env.js';
@@ -26,6 +26,9 @@ import { matchAdminRouter } from './routes/match_admin_routes.js';
 import { adminUsersRouter } from './routes/admin_users_routes.js';
 import { homeRouter } from './routes/home_routes.js';
 
+const require = createRequire(import.meta.url);
+const helmet = require('helmet') as () => RequestHandler;
+
 /**
  * Builds the Express application. Kept separate from the server entrypoint
  * so tests can import the app without opening a port.
@@ -37,7 +40,7 @@ export function createApp(): Express {
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // correct client IPs behind Render / Vercel proxies
 
-  app.use(helmetModule.default());
+  app.use(helmet());
 
   const origins = allowedOrigins();
   app.use(
