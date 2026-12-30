@@ -54,34 +54,26 @@ $g.Dispose()
 Save-Png $bmp 'assets/favicon.png'
 $bmp.Dispose()
 
-# ---------- 3. Adaptive foreground: 432x432 canvas (108dp @ xxxhdpi = 432px), logo in safe zone ----------
-# Adaptive icons: 108dp canvas, 72dp visible, safe zone 66dp. We scale the artwork to ~76% of the canvas,
-# centered, and make the outer corners transparent so the background layer shows.
+# ---------- 3. Adaptive foreground: 432x432 canvas (108dp @ xxxhdpi = 432px) ----------
+# Android adaptive icons: 108dp canvas; only the inner 72dp is visible and the
+# guaranteed safe zone is 66dp (61% of the canvas). To show the FULL artwork we
+# scale it to fit inside the safe zone (~60% of the canvas), centered, and do NOT
+# pre-clip it — the launcher applies its own mask (circle/squircle/rounded square).
 function New-AdaptiveForeground([int]$size, [string]$relPath, [double]$scaleFactor) {
   $bmp = New-HighQualityBitmap $size $size
   $g = Get-Graphics $bmp
   $g.Clear([System.Drawing.Color]::Transparent)
   $inner = [int][Math]::Round($size * $scaleFactor)
   $off = [int][Math]::Round(($size - $inner) / 2)
-  # Rounded-square mask for the artwork
-  $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $r = [int][Math]::Round($inner * 0.22)
-  $d = $r * 2
-  $path.AddArc($off, $off, $d, $d, 180, 90)
-  $path.AddArc($off + $inner - $d, $off, $d, $d, 270, 90)
-  $path.AddArc($off + $inner - $d, $off + $inner - $d, $d, $d, 0, 90)
-  $path.AddArc($off, $off + $inner - $d, $d, $d, 90, 90)
-  $path.CloseFigure()
-  $g.SetClip($path)
   Draw-Cover $g $src $off $off $inner $inner
-  $g.ResetClip()
-  $g.Dispose(); $path.Dispose()
+  $g.Dispose()
   Save-Png $bmp $relPath
   $bmp.Dispose()
 }
 
 # Android adaptive foreground (432) + pre-masked legacy icons for each density
-New-AdaptiveForeground 432 'assets/android-icon-foreground.png' 0.82
+# 0.60 = artwork fits fully inside the 66dp safe zone of the 108dp canvas.
+New-AdaptiveForeground 432 'assets/android-icon-foreground.png' 0.60
 
 # Adaptive background: brand dark blue gradient-ish solid color with subtle glow (matches icon background)
 function New-AdaptiveBackground([int]$size, [string]$relPath) {
@@ -162,7 +154,7 @@ foreach ($d in $densities) {
   # Also refresh the adaptive foreground/background/monochrome bitmaps for each density.
   # Foreground layer is 108dp: mdpi 108, hdpi 162, xhdpi 216, xxhdpi 324, xxxhdpi 432.
   $fg = [int][Math]::Round($s * 2.25)
-  New-AdaptiveForeground $fg ("android/app/src/main/res/{0}/ic_launcher_foreground.png" -f $d.name) 0.82
+  New-AdaptiveForeground $fg ("android/app/src/main/res/{0}/ic_launcher_foreground.png" -f $d.name) 0.60
   New-AdaptiveBackground $fg ("android/app/src/main/res/{0}/ic_launcher_background.png" -f $d.name)
   New-Monochrome $fg ("android/app/src/main/res/{0}/ic_launcher_monochrome.png" -f $d.name)
 }

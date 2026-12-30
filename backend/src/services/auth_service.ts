@@ -180,9 +180,28 @@ export async function loginWithPassword(
   }
 
   const uid = payload.localId;
-  const decoded = await firebaseAuth()
-    .verifyIdToken(payload.idToken, true)
-    .catch(() => null);
+  // The password check already succeeded at Identity Toolkit, so a failure to
+  // verify the returned token is a server-side problem (revoked service-account
+  // key, quota, clock skew, network) — never "wrong password". Surface it
+  // instead of swallowing it into the misleading invalid_credentials error.
+  let decoded: Awaited<ReturnType<ReturnType<typeof firebaseAuth>['verifyIdToken']>>;
+  try {
+    decoded = await firebaseAuth().verifyIdToken(payload.idToken, true);
+  } catch (err) {
+    console.error('[auth] verifyIdToken failed after valid password sign-in:', err);
+    const raw = err instanceof Error ? err.message : String(err);
+    if (/invalid_grant|Invalid JWT Signature|invalid_client|unauthorized_client/i.test(raw)) {
+      throw new ApiError(
+        503,
+        'auth_unavailable',
+        'Login is temporarily unavailable: the server Firebase credentials are invalid or revoked.',
+      );
+    }
+    if (/RESOURCE_EXHAUSTED|Quota exceeded|quota exceeded/i.test(raw)) {
+      throw new ApiError(503, 'service_busy', 'The server is busy right now. Please try again shortly.');
+    }
+    throw new ApiError(503, 'auth_unavailable', 'Login is temporarily unavailable. Please try again shortly.');
+  }
   if (!decoded || decoded.uid !== uid) {
     throw new ApiError(401, 'invalid_credentials', 'Incorrect email or password');
   }

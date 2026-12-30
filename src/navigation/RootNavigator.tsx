@@ -10,7 +10,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ImageBackground, StyleSheet } from 'react-native';
 
 import { useAuth } from '../hooks/useAuth';
-import SplashScreen from '../screens/SplashScreen';
 import ProfileSetupScreen from '../screens/ProfileSetupScreen';
 import ProfileLoadErrorScreen from '../screens/ProfileLoadErrorScreen';
 import { AuthStack } from './AuthStack';
@@ -328,15 +327,16 @@ export function RootNavigator() {
     }
   };
 
-  if (isRestoring || !isStateRestored) {
-    return <SplashScreen />;
-  }
-
+  // No branded splash: go straight to the Login (auth) flow on launch. If a
+  // valid session is restored in the background, the navigator switches to the
+  // main tabs automatically.
   const mainInitialState = initialState?.routes?.some((route) => route.name === 'Main')
     ? initialState
     : undefined;
 
   if (
+    isRestoring ||
+    !isStateRestored ||
     !isAuthenticated ||
     isGoogleRegistrationPending ||
     isRegistrationPending ||
@@ -357,7 +357,7 @@ export function RootNavigator() {
   }
 
   if (isProfileLoading) {
-    return <SplashScreen message="Loading your profile…" />;
+    return null;
   }
 
   if (profileError) {

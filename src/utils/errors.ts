@@ -25,6 +25,10 @@ export function friendlyAuthError(err: unknown): string {
     case 'too_many_requests':
     case 'rate_limited':
       return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth_unavailable':
+      return 'Login is temporarily unavailable on the server. Please try again shortly.';
+    case 'service_busy':
+      return 'The server is busy right now. Please try again shortly.';
     case 'network_error':
       return 'No internet connection. Check your network and retry.';
     case 'invalid_token':
