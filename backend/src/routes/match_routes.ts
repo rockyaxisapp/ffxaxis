@@ -4,7 +4,6 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Router, type Request } from 'express';
 import multer from 'multer';
-import rateLimit from 'express-rate-limit';
 import { v2 as cloudinary } from 'cloudinary';
 
 import { asyncHandler } from '../lib/async_handler.js';
@@ -12,6 +11,7 @@ import { ApiError } from '../lib/errors.js';
 import { getEnv } from '../lib/env.js';
 import { firestore } from '../lib/firebase.js';
 import { isCloudinaryConfigured } from '../lib/media.js';
+import { rateLimit } from '../lib/rate_limit.js';
 import { requireSession } from '../middleware/auth.js';
 import {
   CreateReportSchema,

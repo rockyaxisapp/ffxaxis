@@ -26,8 +26,15 @@ export function errorHandler(
   err: unknown,
   _req: Request,
   res: Response,
-  _next: NextFunction,
+  next: NextFunction,
 ): void {
+  // If the response has already started (e.g. a streaming handler failed midway),
+  // delegate to Express's default handler instead of writing a new response.
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
   // Malformed JSON bodies should be a 400, not a 500.
   if (
     err instanceof SyntaxError &&

@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 
 import { asyncHandler } from '../lib/async_handler.js';
 import { ApiError } from '../lib/errors.js';
+import { rateLimit } from '../lib/rate_limit.js';
 import { requireSession } from '../middleware/auth.js';
 import {
   CreateInvitationSchema,

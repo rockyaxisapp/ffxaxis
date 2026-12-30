@@ -174,11 +174,32 @@ and Admin SDK operations on the backend.
 
 ### Vercel
 
+Vercel detects the Express app at `api/index.ts` and runs the whole app as one
+Vercel Function (no rewrites needed). Root directory must be `backend`.
+
 1. Import the repository and set the Vercel root directory to `backend`.
-2. Configure `JWT_SECRET` (random, 32+ characters),
-   `FIREBASE_SERVICE_ACCOUNT_JSON`, and `FIREBASE_PROJECT_ID` as server-side
-   environment variables.
-3. Deploy and set the app build's `EXPO_PUBLIC_API_URL` to the HTTPS API URL.
+2. Add every variable from `backend/.env.example` in Project → Settings →
+   Environment Variables. At minimum:
+   - `JWT_SECRET` (random, 32+ characters)
+   - `JWT_EXPIRES_IN=7d`
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` — the full service-account JSON as a
+     **single line** (the raw file already has escaped `\n` in `private_key`)
+   - `FIREBASE_PROJECT_ID=rockyaxisapp-ff`
+   - `FIREBASE_WEB_API_KEY`
+   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+     (required on Vercel; the local `uploads/` fallback is not writable in a
+     serverless function)
+   - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`
+   - `CORS_ORIGINS=*`, `RATE_LIMIT_MAX=300`, `AUTH_RATE_LIMIT_MAX=30`
+3. `.env.vercel` (gitignored) is a ready-to-paste copy of all of the above.
+4. Deploy and set the app build's `EXPO_PUBLIC_API_URL` to the HTTPS API URL
+   (`https://ffxaxis-backend.vercel.app`).
+5. `api/index.ts` only needs `export default app`; if the build fails with
+   TS2349 on `helmet`/`express-rate-limit`, the namespace-import fix in
+   `src/app.ts` is what makes the type resolution portable across Vercel builds.
+   Note: the WebSocket chat gateway (`src/realtime/chat_gateway.ts`) is started
+   by `src/index.ts` and does **not** run on Vercel serverless functions — use
+   Render (below) if you need realtime WebSocket chat.
 
 ### Render
 

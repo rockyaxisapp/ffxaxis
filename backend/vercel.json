@@ -3,17 +3,10 @@
   "version": 2,
   "buildCommand": "npm run build",
   "installCommand": "npm install",
-  "outputDirectory": ".",
   "functions": {
     "api/index.ts": {
-      "runtime": "@vercel/node@5.0.0",
-      "maxDuration": 30
+      "maxDuration": 30,
+      "memory": 1024
     }
-  },
-  "rewrites": [
-    {
-      "source": "/api/(.*)",
-      "destination": "/api/index.ts"
-    }
-  ]
+  }
 }

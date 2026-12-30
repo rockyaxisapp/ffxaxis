@@ -1,0 +1,19 @@
+# Local secrets — Vercel supplies these through Project → Settings → Environment Variables.
+.env
+.env.vercel
+service-account.json
+
+# Local build output and artifacts
+dist
+uploads
+*.log
+node_modules
+
+# Not needed at runtime
+test
+scripts
+README.md
+render.yaml
+firebase.json
+firestore.rules
+firestore.indexes.json

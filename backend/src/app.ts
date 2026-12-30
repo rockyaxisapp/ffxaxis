@@ -1,9 +1,8 @@
 import express, { type Express } from 'express';
 import cors from 'cors';
-import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { helmet, rateLimit } from './lib/rate_limit.js';
 import { allowedOrigins, getEnv } from './lib/env.js';
 import { errorHandler, notFoundHandler } from './lib/errors.js';
 import { authRouter } from './routes/auth_routes.js';
