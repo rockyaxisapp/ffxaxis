@@ -1,4 +1,4 @@
-import express, { type Express } from 'express';
+import express, { type Express, type Request, type Response } from 'express';
 import cors from 'cors';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +42,7 @@ export function createApp(): Express {
   app.use(
     cors({
       origin: origins === true ? true : origins,
-      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
     }),
   );
@@ -72,12 +72,25 @@ export function createApp(): Express {
     },
   });
 
-  app.get('/api/health', (_req, res) => {
+  // Root landing: a simple JSON status so visiting the backend domain is not a 404.
+  app.get('/', (_req, res) => {
+    res.json({
+      app: 'FFx Axis',
+      service: 'Backend API',
+      status: 'running',
+      message: 'Backend is working properly',
+    });
+  });
+
+  // Health checks: both /health (plain) and /api/health (original API path).
+  const healthHandler = (_req: Request, res: Response): void => {
     res.json({
       ok: true,
       data: { status: 'up', service: 'ffx-axis-backend', time: new Date().toISOString() },
     });
-  });
+  };
+  app.get('/health', healthHandler);
+  app.get('/api/health', healthHandler);
 
   // Local chat media storage (development fallback when Cloudinary is not configured).
   const uploadsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'uploads');

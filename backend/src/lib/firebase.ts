@@ -7,6 +7,63 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getEnv } from './env.js';
 
 /**
+ * Parses a service-account JSON string, tolerating the common ways it gets
+ * mangled when pasted into a hosting dashboard (surrounding quotes, a leading
+ * BOM, pretty-printed multi-line JSON, or literal newlines inside private_key).
+ */
+function parseServiceAccount(raw: string): Record<string, unknown> {
+  let text = raw.trim();
+
+  // Strip a UTF-8 BOM.
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+
+  const tryParse = (value: string): Record<string, unknown> | null => {
+    try {
+      const result = JSON.parse(value) as unknown;
+      // A double-encoded value parses to a string — unwrap and parse it too.
+      if (typeof result === 'string') {
+        const inner = JSON.parse(result) as unknown;
+        return typeof inner === 'object' && inner !== null
+          ? (inner as Record<string, unknown>)
+          : null;
+      }
+      return typeof result === 'object' && result !== null
+        ? (result as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Try the value as given first (handles both plain and double-encoded JSON).
+  const direct = tryParse(text);
+  if (direct) return direct;
+
+  // Strip optional wrapping quotes some dashboards add.
+  if (
+    (text.startsWith('"') && text.endsWith('"')) ||
+    (text.startsWith("'") && text.endsWith("'"))
+  ) {
+    text = text.trim().slice(1, -1).trim();
+    const unquoted = tryParse(text);
+    if (unquoted) return unquoted;
+  }
+
+  // Pretty-printed JSON pasted literally leaves raw newlines inside string
+  // values (most often private_key). Escape any raw newline that sits inside a
+  // JSON string literal, then try again.
+  const repaired = text.replace(/"(?:[^"\\]|\\.)*"/g, (literal) =>
+    literal.replace(/\r?\n/g, '\\n'),
+  );
+  const repairedParsed = tryParse(repaired);
+  if (repairedParsed) return repairedParsed;
+
+  throw new Error(
+    'FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON. Paste the service-account file as a single line (newlines escaped as \\n).',
+  );
+}
+
+/**
  * Initializes the Firebase Admin SDK once per process.
  *
  * Credential resolution order:
@@ -20,10 +77,10 @@ function initFirebase(): void {
   const env = getEnv();
 
   if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-    const parsed = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    const parsed = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
     initializeApp({
-      credential: cert(parsed),
-      projectId: env.FIREBASE_PROJECT_ID ?? parsed.project_id,
+      credential: cert(parsed as Parameters<typeof cert>[0]),
+      projectId: env.FIREBASE_PROJECT_ID ?? (parsed.project_id as string | undefined),
     });
     return;
   }

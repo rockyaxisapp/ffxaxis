@@ -22,7 +22,8 @@ Service-account credentials and `JWT_SECRET` must remain server-side.
 
 | Method | Path | Access | Description |
 |---|---|---|---|
-| GET | `/api/health` | Public | Health check |
+| GET | `/` | Public | Root status JSON (`app: FFx Axis`, `status: running`) |
+| GET | `/health`, `/api/health` | Public | Health check |
 | POST | `/api/auth/register` | Public, rate limited | Create Auth user + profile atomically, issue session |
 | POST | `/api/auth/login` | Public, rate limited | Verify credentials server-side, issue session |
 | POST | `/api/auth/forgot-password` | Public, rate limited | Send reset email (same response for unknown emails) |
