@@ -266,6 +266,54 @@ async function sendPasswordResetEmail(email: string): Promise<void> {
   }
 }
 
+/**
+ * Re-authentication check for sensitive actions (account deletion).
+ *
+ * Verifies the account's password against Identity Toolkit without issuing a
+ * new session, and confirms the verified uid matches the signed-in session so
+ * a password belonging to a different account can never be accepted.
+ */
+export async function verifyPasswordForSession(uid: string, password: string): Promise<void> {
+  if (!password || password.length < 6) {
+    throw new ApiError(400, 'password_required', 'Enter your current password to continue');
+  }
+  const apiKey = getEnv().FIREBASE_WEB_API_KEY;
+  if (!apiKey) {
+    throw new ApiError(503, 'login_unavailable', 'Password sign-in is not configured');
+  }
+  let email: string | undefined;
+  try {
+    email = (await firebaseAuth().getUser(uid)).email ?? undefined;
+  } catch {
+    throw new ApiError(404, 'user_not_found', 'Account not found');
+  }
+  if (!email) {
+    throw new ApiError(400, 'password_not_supported', 'This account does not use a password. Sign in with its provider to continue.');
+  }
+  // Same Identity Toolkit credential check as login, but no session is issued.
+  const response = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password, returnSecureToken: true }),
+    },
+  );
+  const payload = (await response.json().catch(() => null)) as
+    | { localId?: string; error?: { message?: string } }
+    | null;
+  if (!response.ok || !payload?.localId) {
+    const message = payload?.error?.message ?? '';
+    if (message.startsWith('TOO_MANY_ATTEMPTS_TRY_LATER')) {
+      throw new ApiError(429, 'too_many_requests', 'Too many attempts. Try again later');
+    }
+    throw new ApiError(401, 'invalid_credentials', 'Incorrect password');
+  }
+  if (payload.localId !== uid) {
+    throw new ApiError(401, 'invalid_credentials', 'Incorrect password');
+  }
+}
+
 /** Creates an incomplete profile for an authenticated account (recovery path). */
 export async function ensureIncompleteProfile(
   uid: string,

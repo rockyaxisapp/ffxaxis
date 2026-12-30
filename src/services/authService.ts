@@ -126,6 +126,15 @@ export function configureGoogleSignIn(): void {
  * the backend must create a profile.
  */
 export async function signInWithGoogleAuth(): Promise<GoogleAuthResult> {
+  const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim();
+  if (!webClientId) {
+    // Native Google Sign-In needs an OAuth 2.0 Web client ID from the same Firebase
+    // project (and a matching Android client with the app's SHA-1 in Google Cloud).
+    // Without it Google returns DEVELOPER_ERROR.
+    throw new Error(
+      'Google sign-in is not configured yet. Set EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID and add the Android OAuth client in Firebase/Google Cloud.',
+    );
+  }
   configureGoogleSignIn();
 
   try {
@@ -152,6 +161,12 @@ export async function signInWithGoogleAuth(): Promise<GoogleAuthResult> {
     if (err instanceof GoogleSignInCancelledError) throw err;
     if (isErrorWithCode(err) && err.code === statusCodes.SIGN_IN_CANCELLED) {
       throw new GoogleSignInCancelledError();
+    }
+    if (isErrorWithCode(err) && err.code === '10') {
+      // Android DEVELOPER_ERROR (status code 10): OAuth client / SHA-1 mismatch.
+      throw new Error(
+        'Google sign-in is not configured for this build. The Android OAuth client (package com.axis.ffx + signing SHA-1) and Web client ID must be added in Firebase/Google Cloud, then rebuild the app.',
+      );
     }
     throw err;
   }

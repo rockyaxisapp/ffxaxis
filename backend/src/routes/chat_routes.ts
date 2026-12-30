@@ -160,6 +160,26 @@ chatRouter.post(
     const input = SendMessageSchema.parse(req.body);
     const message = await sendMessage(uid(req), req.params.id ?? '', input, isAdmin(req));
     notifyConversation(req.params.id ?? '', { type: 'message', conversationId: req.params.id, message });
+    // Background push (respects the recipient's chat notification preferences).
+    void (async () => {
+      try {
+        const { pushChatMessageNotification } = await import('../services/notify_service.js');
+        const { getGroup, getChatUser } = await import('../services/chat_service.js');
+        const group = await getGroup(req.params.id ?? '').catch(() => null);
+        const sender = await getChatUser(message.senderId).catch(() => null);
+        await pushChatMessageNotification({
+          conversationId: req.params.id ?? '',
+          senderId: message.senderId,
+          senderName: sender?.realName || sender?.username || 'FFx Axis user',
+          type: message.type,
+          text: message.text,
+          isGroup: Boolean(group),
+          groupName: group?.name,
+        });
+      } catch {
+        // best-effort
+      }
+    })();
     res.status(201).json({ ok: true, data: { message } });
   }),
 );

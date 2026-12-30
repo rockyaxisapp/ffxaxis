@@ -57,6 +57,15 @@ callRouter.post(
         call: { ...call, callerName: caller.realName, callerAvatar: caller.avatar },
       });
     }
+    // Background push — respects the user's calls preference.
+    void (async () => {
+      try {
+        const { pushCallNotification } = await import('../services/notify_service.js');
+        await pushCallNotification({ call, callerName: caller.realName || caller.username, kind: 'ringing' });
+      } catch {
+        // best-effort
+      }
+    })();
 
     res.status(201).json({ ok: true, data: { call, token } });
   }),
@@ -160,6 +169,23 @@ callRouter.post(
     for (const member of await listMembers(call.conversationId)) {
       if (member.userId === userId) continue;
       notifyUser(member.userId, { type: 'call', event: input.action, call });
+    }
+    // Missed-call push for callees when a call is rejected or ends without being answered.
+    if ((input.action === 'reject' || input.action === 'end') && before.status === 'ringing') {
+      void (async () => {
+        try {
+          const { pushCallNotification } = await import('../services/notify_service.js');
+          const { getChatUser } = await import('../services/chat_service.js');
+          const caller = await getChatUser(before.callerId);
+          await pushCallNotification({
+            call: before,
+            callerName: caller.realName || caller.username,
+            kind: 'missed',
+          });
+        } catch {
+          // best-effort
+        }
+      })();
     }
 
     // LiveKit cleanup: on end, remove the leaving participant; when a 1:1 call

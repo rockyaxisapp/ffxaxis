@@ -19,10 +19,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChatBackground } from '../components/ChatBackground';
 import { useAuth } from '../providers/auth-context';
 import { createPrivateConversation } from '../services/chatService';
-import { getPublicPlayerProfile } from '../services/userService';
+import { getPublicProfileBundle } from '../services/userService';
 import { colors, radius, spacing, typography } from '../theme/tokens';
 import type { MainStackParamList } from '../navigation/types';
-import type { PublicPlayerProfile } from '../types/user';
+import type { PublicPlayerProfile, PublicTeamSummary } from '../types/user';
 
 type Nav = NativeStackNavigationProp<MainStackParamList, 'PublicProfile'>;
 type Route = RouteProp<MainStackParamList, 'PublicProfile'>;
@@ -89,6 +89,9 @@ export default function PublicProfileScreen() {
   const { uid } = route.params;
 
   const [profile, setProfile] = useState<PublicPlayerProfile | null>(null);
+  const [team, setTeam] = useState<PublicTeamSummary | null>(null);
+  const [matchesPlayed, setMatchesPlayed] = useState(0);
+  const [matchesCompleted, setMatchesCompleted] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openingChat, setOpeningChat] = useState(false);
@@ -98,7 +101,11 @@ export default function PublicProfileScreen() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      setProfile(await getPublicPlayerProfile(uid));
+      const bundle = await getPublicProfileBundle(uid);
+      setProfile(bundle.player);
+      setTeam(bundle.team);
+      setMatchesPlayed(bundle.matchesPlayed ?? 0);
+      setMatchesCompleted(bundle.matchesCompleted ?? 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load this player.');
     } finally {
@@ -288,7 +295,63 @@ export default function PublicProfileScreen() {
               value={profile.gameLevel}
               last={!profile.gameRegion}
             />
-            <DetailRow icon="globe-outline" label="Game Region" value={profile.gameRegion} last />
+            <DetailRow icon="globe-outline" label="Game Region" value={profile.gameRegion} last={!profile.customHud} />
+            {profile.customHud ? <DetailRow icon="color-palette-outline" label="Custom HUD" value={profile.customHud} last onCopy={() => void copyValue('Custom HUD', profile.customHud ?? '')} copied={copiedField === 'Custom HUD'} /> : null}
+          </View>
+
+          {/* Matches played */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Match Participation</Text>
+            <View style={styles.statsRow}>
+              <View style={styles.statBox}>
+                <Ionicons name="calendar-outline" size={18} color={colors.primaryBright} />
+                <Text style={styles.statNum}>{matchesPlayed}</Text>
+                <Text style={styles.statLabel}>Matches joined</Text>
+              </View>
+              <View style={styles.statBox}>
+                <Ionicons name="trophy-outline" size={18} color={colors.warning} />
+                <Text style={styles.statNum}>{matchesCompleted}</Text>
+                <Text style={styles.statLabel}>Completed</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Team */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Team</Text>
+            {team ? (
+              <>
+                <Pressable
+                  onPress={() => navigation.navigate('EsportsTeams')}
+                  style={({ pressed }) => [styles.teamCard, pressed && { opacity: 0.85 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open team ${team.teamName}`}
+                >
+                  <View style={styles.teamIcon}>
+                    <Ionicons name="shield-checkmark" size={20} color={colors.primaryBright} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.teamName} numberOfLines={1}>{team.teamName}</Text>
+                    <Text style={styles.teamMeta} numberOfLines={1}>
+                      {team.categoryName}{team.ranking !== null ? ` · Rank #${team.ranking}` : ''} · {team.memberCount}/4 players
+                    </Text>
+                    <Text style={styles.teamMeta} numberOfLines={1}>
+                      {team.role === 'leader' ? 'Team leader' : 'Team member'} · {team.teamIdCode}
+                    </Text>
+                  </View>
+                </Pressable>
+                <View style={styles.memberRow}>
+                  {team.members.map((m) => (
+                    <View key={m.uid} style={styles.memberChip}>
+                      {m.avatar ? <Image source={{ uri: m.avatar }} style={styles.memberAvatarImg} /> : null}
+                      <Text style={styles.memberChipText} numberOfLines={1}>@{m.username || m.ign || 'player'}{m.role === 'leader' ? ' · L' : ''}</Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            ) : (
+              <Text style={styles.teamEmpty}>Not in a team yet.</Text>
+            )}
           </View>
 
           {(profile.country || profile.language || profile.username) ? (
@@ -504,4 +567,17 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing.lg,
   },
   primaryBtnText: { color: colors.white, fontSize: typography.body.fontSize, fontWeight: '800', flexShrink: 1 },
+  statsRow: { flexDirection: 'row', gap: spacing.sm },
+  statBox: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: spacing.md, borderRadius: radius.lg, backgroundColor: 'rgba(20, 30, 46, 0.92)', borderWidth: 1, borderColor: 'rgba(56, 182, 255, 0.18)' },
+  statNum: { color: colors.text, fontSize: 20, fontWeight: '800' },
+  statLabel: { color: colors.textMuted, fontSize: 11, fontWeight: '700' },
+  teamCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.lg, backgroundColor: 'rgba(20, 30, 46, 0.92)', borderWidth: 1, borderColor: 'rgba(56, 182, 255, 0.22)' },
+  teamIcon: { width: 42, height: 42, borderRadius: 13, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  teamName: { color: colors.text, fontSize: 15, fontWeight: '800' },
+  teamMeta: { color: colors.textMuted, fontSize: 11.5, fontWeight: '600', marginTop: 2 },
+  memberRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  memberChip: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 4 },
+  memberAvatarImg: { width: 18, height: 18, borderRadius: 9 },
+  memberChipText: { color: colors.textMuted, fontSize: 11, fontWeight: '700', maxWidth: 120 },
+  teamEmpty: { color: colors.textMuted, fontSize: typography.small.fontSize, fontWeight: '600' },
 });

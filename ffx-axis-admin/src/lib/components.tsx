@@ -17,11 +17,14 @@ const NAV: { href: string; label: string; icon: string }[] = [
   { href: '/community/comments', label: 'Comments', icon: '💬' },
   { href: '/community/creators', label: 'Creators', icon: '⭐' },
   { href: '/community/notifications', label: 'Notifications', icon: '🔔' },
+  { href: '/esports', label: 'Esports Teams', icon: '🏆' },
+  { href: '/matches', label: 'Esports Matches', icon: '📅' },
   { href: '/support', label: 'Support Inbox', icon: '🛟' },
   { href: '/overrides', label: 'Overrides', icon: '🧩' },
   { href: '/chats', label: 'Chats', icon: '💬' },
   { href: '/chats/groups', label: 'Group Management', icon: '👥' },
   { href: '/activity', label: 'Activity', icon: '📋' },
+  { href: '/users', label: 'Users & Deletion', icon: '👤' },
 ];
 
 export function AdminShell({ children }: { children: ReactNode }) {

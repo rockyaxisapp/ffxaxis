@@ -75,6 +75,23 @@ function formatDuration(ms: number | undefined): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+const IMAGE_MAX_WIDTH = 220;
+const IMAGE_MIN_WIDTH = 120;
+
+/** Responsive image sizing: scales to the attachment's aspect ratio within sensible bounds. */
+function responsiveImageStyle(width?: number, height?: number): { width: number; height: number } {
+  if (!width || !height || width <= 0 || height <= 0) return { width: IMAGE_MAX_WIDTH, height: 160 };
+  const ratio = width / height;
+  let w = IMAGE_MAX_WIDTH;
+  let h = Math.round(w / ratio);
+  if (h > 280) {
+    h = 280;
+    w = Math.round(h * ratio);
+  }
+  if (w < IMAGE_MIN_WIDTH) w = IMAGE_MIN_WIDTH;
+  return { width: w, height: h };
+}
+
 export default function ConversationScreen() {
   const { showDialog } = useAppDialog();
   const navigation = useNavigation<Nav>();
@@ -263,33 +280,90 @@ export default function ConversationScreen() {
   const send = async () => {
     const body = text.trim();
     if (!body || sending) return;
-    setSending(true);
-    try {
-      if (editing) {
+    if (editing) {
+      // Editing still needs the server round-trip.
+      setSending(true);
+      try {
         const updated = await editChatMessage(conversationId, editing.id, body);
         setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
         setEditing(null);
-      } else {
-        const sent = await sendChatMessage(conversationId, {
-          text: body,
-          replyToMessageId: replyTo?.id ?? null,
-        });
-        setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
-        setReplyTo(null);
+        setText('');
+      } catch (err) {
+        showDialog('Message not edited', err instanceof Error ? err.message : 'Try again');
+      } finally {
+        setSending(false);
       }
-      setText('');
-      chatRealtime.setTyping(conversationId, false);
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+      return;
+    }
+    // Optimistic send: show the message immediately (local temp id), clear input,
+    // then reconcile with the server copy when it responds.
+    const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const optimistic: ChatMessage = {
+      id: tempId,
+      conversationId,
+      senderId: myUid,
+      senderAvatar: profile?.profileImageUrl ?? '',
+      type: 'text',
+      text: body,
+      attachment: null,
+      replyToMessageId: replyTo?.id ?? null,
+      replyPreview: replyTo ? { id: replyTo.id, senderId: replyTo.senderId, text: replyTo.text || '[attachment]' } : null,
+      reactions: {},
+      editedAt: null,
+      deletedForEveryone: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: null,
+      isMine: true,
+      pending: true,
+    };
+    const pendingReplyTo = replyTo;
+    setMessages((prev) => [...prev, optimistic]);
+    setText('');
+    setReplyTo(null);
+    chatRealtime.setTyping(conversationId, false);
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+    try {
+      const sent = await sendChatMessage(conversationId, {
+        text: body,
+        replyToMessageId: pendingReplyTo?.id ?? null,
+      });
+      // Replace the temp message with the authoritative server message (dedupe by id).
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((m) => m.id !== tempId && m.id !== sent.id);
+        return [...withoutTemp, sent];
+      });
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
     } catch (err) {
+      // Mark the optimistic message as failed (user can retry by tapping).
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, pending: false, failed: true } : m)));
       showDialog('Message not sent', err instanceof Error ? err.message : 'Try again');
-    } finally {
-      setSending(false);
     }
   };
 
   const appendMessage = (message: ChatMessage) => {
     setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+  };
+
+  /** Retries a failed optimistic message (tap the warning icon). */
+  const retryMessage = async (item: ChatMessage) => {
+    if (item.type !== 'text' || !item.text.trim()) return;
+    const tempId = item.id;
+    setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, pending: true, failed: false } : m)));
+    try {
+      const sent = await sendChatMessage(conversationId, {
+        text: item.text,
+        replyToMessageId: item.replyToMessageId ?? null,
+      });
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((m) => m.id !== tempId && m.id !== sent.id);
+        return [...withoutTemp, sent];
+      });
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+    } catch (err) {
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, pending: false, failed: true } : m)));
+      showDialog('Message not sent', err instanceof Error ? err.message : 'Try again');
+    }
   };
 
   /** Uploads media and sends it as a message of the matching type. */
@@ -643,7 +717,14 @@ export default function ConversationScreen() {
                 <>
                   {item.type === 'image' && item.attachment ? (
                     <Pressable onPress={() => void Linking.openURL(item.attachment!.url)}>
-                      <Image source={{ uri: item.attachment.url }} style={styles.imageAttachment} resizeMode="cover" />
+                      <Image
+                        source={{ uri: item.attachment.url }}
+                        style={[
+                          styles.imageAttachment,
+                          responsiveImageStyle(item.attachment.width, item.attachment.height),
+                        ]}
+                        resizeMode="cover"
+                      />
                     </Pressable>
                   ) : null}
                   {item.type === 'video' && item.attachment ? (
@@ -689,17 +770,30 @@ export default function ConversationScreen() {
               )}
 
               {/* Time + ticks inside the bubble, shown on the last message of a run. */}
-              {isLastInGroup ? (
+              {isLastInGroup || item.pending || item.failed ? (
                 <View style={styles.messageFooter}>
                   {item.editedAt ? <Text style={styles.editedLabel}>edited </Text> : null}
                   <Text style={styles.messageTime}>{timeLabel(item.createdAt)}</Text>
                   {mine ? (
-                    <Ionicons
-                      name="checkmark-done"
-                      size={14}
-                      color={colors.primaryBright}
-                      style={{ marginLeft: 4 }}
-                    />
+                    item.pending ? (
+                      <Ionicons name="time-outline" size={12} color="rgba(255,255,255,0.65)" style={{ marginLeft: 4 }} />
+                    ) : item.failed ? (
+                      <Pressable
+                        onPress={() => void retryMessage(item)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry sending message"
+                      >
+                        <Ionicons name="alert-circle" size={14} color={colors.warning} style={{ marginLeft: 4 }} />
+                      </Pressable>
+                    ) : item.id.startsWith('local-') ? null : (
+                      <Ionicons
+                        name="checkmark-done"
+                        size={14}
+                        color={colors.primaryBright}
+                        style={{ marginLeft: 4 }}
+                      />
+                    )
                   ) : null}
                 </View>
               ) : null}
@@ -1166,10 +1260,10 @@ const styles = StyleSheet.create({
   messageFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 3 },
   messageTime: { color: 'rgba(255,255,255,0.65)', fontSize: 10 },
   editedLabel: { color: 'rgba(255,255,255,0.65)', fontSize: 10, marginLeft: 4 },
-  imageAttachment: { width: 200, height: 150, borderRadius: radius.md, marginBottom: 4 },
+  imageAttachment: { width: 220, height: 160, borderRadius: radius.md, marginBottom: 4 },
   videoAttachment: {
-    width: 200,
-    height: 130,
+    width: 220,
+    height: 140,
     borderRadius: radius.md,
     backgroundColor: 'rgba(0,0,0,0.4)',
     alignItems: 'center',

@@ -19,7 +19,9 @@ interface ScreenHeaderProps {
     onPress: () => void;
     accessibilityLabel: string;
   };
-  brandedTrailingIcon?: keyof typeof Ionicons.glyphMap;
+  brandedTrailingIcon?: keyof typeof Ionicons.glyphMap | null;
+  /** Hide the trailing badge entirely (e.g. on the Posts screen). */
+  hideBrandedTrailing?: boolean;
   brandedAction?: {
     icon: keyof typeof Ionicons.glyphMap;
     onPress: () => void;
@@ -41,6 +43,7 @@ export function ScreenHeader({
   insideScrollView = false,
   brandedBackAction,
   brandedTrailingIcon,
+  hideBrandedTrailing = false,
   brandedAction,
 }: ScreenHeaderProps) {
   const { signOut } = useAuth();
@@ -90,7 +93,7 @@ export function ScreenHeader({
             <Ionicons name={brandedAction.icon} size={19} color={colors.primaryBright} />
             {brandedAction.showIndicator ? <View style={styles.brandBadgeDot} /> : null}
           </Pressable>
-        ) : (
+        ) : hideBrandedTrailing ? null : (
           <View style={styles.brandBadge}>
             <Ionicons
               name={brandedTrailingIcon ?? 'sparkles'}

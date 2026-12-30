@@ -42,6 +42,10 @@ export interface ChatMessage {
   createdAt: string | null;
   updatedAt: string | null;
   isMine?: boolean;
+  /** True while an optimistic message is still being sent to the server. */
+  pending?: boolean;
+  /** True if sending failed (can tap to retry). */
+  failed?: boolean;
 }
 
 export interface ConversationSummary {

@@ -15,6 +15,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { AuthProvider } from './src/providers/auth-context';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppDialogProvider } from './src/components/AppDialog';
+import { TopNoticeBubble } from './src/components/TopNoticeBubble';
 import AppSplash from './src/screens/SplashScreen';
 
 // Keep the native splash visible until the Poppins fonts are ready.
@@ -52,6 +53,7 @@ export default function App() {
         <AppDialogProvider>
           <StatusBar style="light" />
           <RootNavigator />
+          <TopNoticeBubble />
         </AppDialogProvider>
       </AuthProvider>
     </SafeAreaProvider>

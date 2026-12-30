@@ -6,7 +6,6 @@ import type {
   Recommendation,
   SensiCatalog,
   SensiSettings,
-  SensitivityPreset,
   StoreProduct,
 } from '../types/sensi';
 
@@ -67,14 +66,13 @@ async function saveCachedRecommendation(
   }
 }
 
-/** Fetches the published catalog (RAM categories, presets, products, settings). */
+/** Fetches the published catalog (RAM categories, products, settings). */
 export async function fetchCatalog(): Promise<SensiCatalog> {
-  const data = await apiRequest<{ ramCategories: SensiCatalog['ramCategories']; presets: SensitivityPreset[]; settings: SensiSettings; products: StoreProduct[] }>(
+  const data = await apiRequest<{ ramCategories: SensiCatalog['ramCategories']; settings: SensiSettings; products: StoreProduct[] }>(
     '/api/sensi/catalog',
   );
   const catalog: SensiCatalog = {
     ramCategories: data.ramCategories ?? [],
-    presets: data.presets ?? [],
     settings: data.settings,
     products: data.products ?? [],
   };

@@ -83,6 +83,7 @@ export interface UserProfile {
   updatedAt: string | null;
   isActive: boolean;
   profileCompleted: boolean;
+  customHud?: string;
 }
 
 const USERS = 'users';
@@ -135,6 +136,7 @@ function mapProfile(uid: string, data: Record<string, unknown>): UserProfile {
     contactEmail: String(data.contactEmail ?? ''),
     socials: mapSocials(data.socials),
     deviceName: String(data.deviceName ?? ''),
+    customHud: String(data.customHud ?? ''),
     provider: mapProvider(data.provider),
     createdAt: toIso(data.createdAt),
     updatedAt: toIso(data.updatedAt),
@@ -171,7 +173,9 @@ export async function savePrivatePlayerLocation(
 ): Promise<PrivateLocationStatus> {
   await privateLocationRef(uid).set({
     ...location,
-    updatedAt: FieldValue.serverTimestamp(),
+    // Numeric client timestamp (millis). Avoids serverTimestamp placeholder values in
+    // cursor pagination comparisons, which caused Firestore "index" errors.
+    updatedAt: Timestamp.now(),
   });
   return getPrivateLocationStatus(uid);
 }
@@ -503,6 +507,7 @@ export async function updateUserProfile(
   if (updates.contactPhone !== undefined) patch.contactPhone = updates.contactPhone;
   if (updates.contactEmail !== undefined) patch.contactEmail = updates.contactEmail;
   if (updates.deviceName !== undefined) patch.deviceName = updates.deviceName;
+  if (updates.customHud !== undefined) patch.customHud = updates.customHud;
   if (updates.profileImageUrl !== undefined) {
     patch.profileImageUrl = updates.profileImageUrl;
     patch.photoUrl = updates.profileImageUrl;

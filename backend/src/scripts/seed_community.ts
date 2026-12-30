@@ -111,7 +111,7 @@ async function main() {
     await messages.doc('sensi-module-now-live').set({
       title: 'FFx Sensi module is now live',
       description:
-        'The Sensi tab now detects your device, recommends DPI based on your RAM category and shows RAM-based sensitivity presets. The Sensi & Regedit store is also available with free and premium items.\n\nMore presets are added regularly by the FFx Axis team.',
+        'The Sensi tab now detects your device and recommends DPI and in-game sensitivity based on your RAM category. The Sensi & Regedit store is also available with free and premium items.\n\nNew tools are added regularly by the FFx Axis team.',
       categoryId: 'app-updates',
       categoryName: 'App Updates',
       coverImage: '',

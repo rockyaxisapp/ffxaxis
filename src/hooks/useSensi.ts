@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { detectDevice, type DetectedDevice } from '../services/deviceInfo';
 import {
@@ -12,7 +12,6 @@ import type {
   Recommendation,
   SensiCatalog,
   SensiSettings,
-  SensitivityPreset,
 } from '../types/sensi';
 
 export interface UseSensiResult {
@@ -20,10 +19,6 @@ export interface UseSensiResult {
   catalog: SensiCatalog | null;
   recommendation: Recommendation | null;
   settings: SensiSettings | null;
-  /** The preset currently displayed (recommended or user-selected). */
-  activePreset: SensitivityPreset | null;
-  selectedPresetId: string | null;
-  selectPreset: (id: string | null) => void;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -52,7 +47,6 @@ export function useSensi(): UseSensiResult {
   const [catalog, setCatalog] = useState<SensiCatalog | null>(null);
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
   const [settings, setSettings] = useState<SensiSettings | null>(null);
-  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,23 +105,11 @@ export function useSensi(): UseSensiResult {
     void load(true);
   }, [load]);
 
-  const activePreset = useMemo<SensitivityPreset | null>(() => {
-    if (!catalog) return recommendation?.preset ?? null;
-    if (selectedPresetId) {
-      const selected = catalog.presets.find((p) => p.id === selectedPresetId);
-      if (selected) return selected;
-    }
-    return recommendation?.preset ?? null;
-  }, [catalog, recommendation, selectedPresetId]);
-
   return {
     device,
     catalog,
     recommendation,
     settings,
-    activePreset,
-    selectedPresetId,
-    selectPreset: setSelectedPresetId,
     loading,
     refreshing,
     error,

@@ -16,14 +16,18 @@ import {
   FeedCommentsQuerySchema,
   FeedPostIdSchema,
   FeedPostInputSchema,
+  FeedPostUpdateSchema,
   FeedPostsQuerySchema,
 } from '../schemas/feed_schemas.js';
 import {
   addFeedComment,
   createFeedPost,
+  deleteFeedPost,
+  listFeedCommentReplies,
   listFeedComments,
   listFeedPosts,
   toggleFeedPostLike,
+  updateFeedPost,
 } from '../services/feed_service.js';
 
 export const feedRouter = Router();
@@ -107,7 +111,26 @@ feedRouter.post(
       req.session!.displayName ?? '',
       input,
     );
-    res.status(201).json({ ok: true, data: result });
+    res.status(201).json({ ok: true, data: { post: result.post, nextPostAt: null } });
+  }),
+);
+
+feedRouter.patch(
+  '/posts/:id',
+  asyncHandler(async (req, res) => {
+    const id = FeedPostIdSchema.parse(req.params.id ?? '');
+    const patch = FeedPostUpdateSchema.parse(req.body);
+    const post = await updateFeedPost(req.session!.sub, id, patch);
+    res.json({ ok: true, data: { post } });
+  }),
+);
+
+feedRouter.delete(
+  '/posts/:id',
+  asyncHandler(async (req, res) => {
+    const id = FeedPostIdSchema.parse(req.params.id ?? '');
+    await deleteFeedPost(req.session!.sub, id);
+    res.json({ ok: true, data: { deleted: true } });
   }),
 );
 
@@ -125,7 +148,7 @@ feedRouter.get(
   asyncHandler(async (req, res) => {
     const id = FeedPostIdSchema.parse(req.params.id ?? '');
     const query = FeedCommentsQuerySchema.parse(req.query);
-    const page = await listFeedComments(id, query);
+    const page = await listFeedComments(req.session!.sub, id, query);
     res.json({ ok: true, data: page });
   }),
 );
@@ -135,13 +158,24 @@ feedRouter.post(
   asyncHandler(async (req, res) => {
     const id = FeedPostIdSchema.parse(req.params.id ?? '');
     const input = FeedCommentInputSchema.parse(req.body);
-    const comment = await addFeedComment(
+    const { comment, parentReplyCount } = await addFeedComment(
       req.session!.sub,
       req.session!.displayName ?? '',
       id,
       input.body,
+      input.parentId,
     );
-    res.status(201).json({ ok: true, data: { comment } });
+    res.status(201).json({ ok: true, data: { comment, parentReplyCount } });
+  }),
+);
+
+feedRouter.get(
+  '/posts/:id/comments/:commentId/replies',
+  asyncHandler(async (req, res) => {
+    const id = FeedPostIdSchema.parse(req.params.id ?? '');
+    const commentId = FeedPostIdSchema.parse(req.params.commentId ?? '');
+    const replies = await listFeedCommentReplies(req.session!.sub, id, commentId);
+    res.json({ ok: true, data: { replies } });
   }),
 );
 

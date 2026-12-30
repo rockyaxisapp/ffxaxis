@@ -24,6 +24,8 @@ export type RealtimeEvent =
   | { type: 'presence'; userId: string; online: boolean; lastSeenAt: string }
   | { type: 'read'; conversationId: string; userId: string; readAt: string }
   | { type: 'call'; event: string; call: unknown }
+  | { type: 'match'; event: string; title?: string; body?: string; matchId?: string }
+  | { type: 'match:counters'; matchId?: string }
   | { type: 'pong' };
 
 type Listener = (event: RealtimeEvent) => void;

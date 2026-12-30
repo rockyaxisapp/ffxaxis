@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import { ApiError } from '../lib/errors.js';
 import { asyncHandler } from '../lib/async_handler.js';
 import { getEnv } from '../lib/env.js';
@@ -145,7 +146,17 @@ userRouter.get(
   asyncHandler(async (req, res) => {
     const profile = await getPublicPlayerProfile(req.params.uid ?? '');
     if (!profile) throw new ApiError(404, 'player_not_found', 'Player not found');
-    res.json({ ok: true, data: { player: profile } });
+    const { getPlayerTeamSummary } = await import('../services/team_profile_service.js');
+    const team = await getPlayerTeamSummary(profile.uid).catch(() => null);
+    res.json({
+      ok: true,
+      data: {
+        player: profile,
+        team,
+        matchesPlayed: team?.matchesPlayed ?? 0,
+        matchesCompleted: team?.matchesCompleted ?? 0,
+      },
+    });
   }),
 );
 
@@ -252,5 +263,67 @@ userRouter.patch(
       throw new ApiError(404, 'user_not_found', 'User profile does not exist');
     }
     res.json({ ok: true, data: { user: profile } });
+  }),
+);
+/**
+ * POST /api/me/reauth — re-authentication check before destructive actions
+ * (account deletion). Verifies the signed-in account's current password
+ * without issuing a new session.
+ */
+const ReauthSchema = z.object({ password: z.string().min(6).max(200) });
+userRouter.post(
+  '/me/reauth',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const input = ReauthSchema.parse(req.body ?? {});
+    const { verifyPasswordForSession } = await import('../services/auth_service.js');
+    await verifyPasswordForSession(req.session!.sub, input.password);
+    res.json({ ok: true, data: { verified: true } });
+  }),
+);
+
+/**
+ * DELETE /api/me/account
+ * Permanently deletes the signed-in user's account and all related data
+ * (Firebase Auth + Firestore across every module). Irreversible.
+ */
+userRouter.delete(
+  '/me/account',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const { deleteUserAccountEverywhere } = await import('../services/account_service.js');
+    const uid = req.session!.sub;
+    const result = await deleteUserAccountEverywhere(uid, { uid, email: req.session!.email, role: req.session!.role }, 'Deleted by user from app settings');
+    // Revoke the session so the app is signed out immediately.
+    try {
+      const { revokeSession } = await import('../lib/session_store.js');
+      if (req.session!.jti) await revokeSession(req.session!.jti);
+    } catch {
+      // best effort
+    }
+    res.json({ ok: true, data: result });
+  }),
+);/**
+ * GET /api/me/notification-prefs
+ * PATCH /api/me/notification-prefs
+ * General notification preferences (eSports matches, competitive matches,
+ * match invitations, team invitations, match updates, chat, announcements).
+ */
+userRouter.get(
+  '/me/notification-prefs',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const { getNotificationPrefs } = await import('../services/notification_prefs.js');
+    res.json({ ok: true, data: { preferences: await getNotificationPrefs(req.session!.sub) } });
+  }),
+);
+
+userRouter.patch(
+  '/me/notification-prefs',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const { updateNotificationPrefs, NotificationPrefsSchema } = await import('../services/notification_prefs.js');
+    const input = NotificationPrefsSchema.parse(req.body ?? {});
+    res.json({ ok: true, data: { preferences: await updateNotificationPrefs(req.session!.sub, input) } });
   }),
 );

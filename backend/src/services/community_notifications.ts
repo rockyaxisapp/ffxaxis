@@ -41,9 +41,13 @@ async function collectTokens(target: 'all' | 'creators' | 'admins'): Promise<Use
 
   const snapshot = await query.limit(1000).get();
   const records: UserTokenRecord[] = [];
+  // Respect each user's notification preferences (master + communityAnnouncements).
+  const { shouldNotify } = await import('./notification_prefs.js');
   for (const doc of snapshot.docs) {
     const tokens = doc.data().fcmTokens;
     if (Array.isArray(tokens) && tokens.length > 0) {
+      const allowed = await shouldNotify(doc.id, 'communityAnnouncements').catch(() => true);
+      if (!allowed) continue;
       records.push({
         uid: doc.id,
         tokens: tokens.filter((t): t is string => typeof t === 'string'),

@@ -22,6 +22,19 @@ type ShortcutGroup = {
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
+    title: 'Esports',
+    accent: colors.warning,
+    iconSurface: 'rgba(255, 182, 72, 0.16)',
+    cardSurface: 'rgba(30, 24, 14, 0.94)',
+    cardBorder: 'rgba(255, 182, 72, 0.28)',
+    items: [
+      { icon: 'trophy-outline', label: 'Esports Teams LeaderBoard', route: 'EsportsTeams' },
+      { icon: 'calendar-outline', label: 'eSports Matches', route: 'EsportsMatches' },
+      { icon: 'ribbon-outline', label: 'Competitive Matches', route: 'CompetitiveMatches' },
+      { icon: 'person-circle-outline', label: 'My Matches', route: 'MyMatches' },
+    ],
+  },
+  {
     title: 'Players',
     accent: colors.primaryBright,
     iconSurface: 'rgba(56, 182, 255, 0.14)',
@@ -42,7 +55,6 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     cardBorder: 'rgba(168, 85, 247, 0.25)',
     items: [
       { icon: 'color-palette-outline', label: 'Custom HUD', route: 'CustomHud' },
-      { icon: 'newspaper-outline', label: 'Posts Feed', route: 'PostsFeed' },
       { icon: 'share-social-outline', label: 'Join Us', route: 'JoinUs' },
       { icon: 'settings-outline', label: 'App Settings', route: 'AppSettings' },
       { icon: 'help-circle-outline', label: 'Help & Support', route: 'Support' },
@@ -50,7 +62,10 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
   },
 ];
 
-/** Tab 5 — Advanced (profile hub + module shortcuts). */
+/** Extra rows shown with a "Coming soon" tag (no route yet). */
+const COMING_SOON: { icon: keyof typeof Ionicons.glyphMap; label: string; hint: string }[] = [];
+
+/** Tab 5 — Advanced (profile + module shortcuts). */
 export default function AdvancedScreen() {
   const navigation = useNavigation<Nav>();
   const { profile, signOut } = useAuth();
@@ -121,10 +136,13 @@ export default function AdvancedScreen() {
                   if (item.route === 'SearchPlayers') navigation.navigate('SearchPlayers');
                   if (item.route === 'NearbyPlayers') navigation.navigate('NearbyPlayers');
                   if (item.route === 'FindTeammates') navigation.navigate('FindTeammates');
+                  if (item.route === 'EsportsTeams') navigation.navigate('EsportsTeams');
+                  if (item.route === 'EsportsMatches') navigation.navigate('EsportsMatches');
+                  if (item.route === 'CompetitiveMatches') navigation.navigate('CompetitiveMatches');
+                  if (item.route === 'MyMatches') navigation.navigate('MyMatches');
                   if (item.route === 'CustomHud') navigation.navigate('CustomHud');
                   if (item.route === 'JoinUs') navigation.navigate('JoinUs');
                   if (item.route === 'AppSettings') navigation.navigate('AppSettings');
-                  if (item.route === 'PostsFeed') navigation.navigate('PostsFeed');
                   if (item.route === 'Support') navigation.navigate('Support');
                   if (item.route === 'PublicProfile' && profile?.uid) {
                     navigation.navigate('PublicProfile', { uid: profile.uid });
@@ -157,6 +175,31 @@ export default function AdvancedScreen() {
             </Card>
           </View>
         ))}
+
+        {COMING_SOON.length > 0 ? (
+          <View style={styles.group}>
+            <Text style={[styles.groupTitle, { color: colors.success }]}>UPCOMING</Text>
+            <Card style={[styles.toolCard, { backgroundColor: 'rgba(12, 24, 20, 0.94)', borderColor: 'rgba(47, 224, 140, 0.24)' }]}>
+              {COMING_SOON.map((item, index) => (
+                <View
+                  key={item.label}
+                  style={[styles.toolRow, index === COMING_SOON.length - 1 && styles.toolRowLast]}
+                >
+                  <View style={[styles.toolIcon, { backgroundColor: 'rgba(47, 224, 140, 0.14)' }]}>
+                    <Ionicons name={item.icon} size={18} color={colors.success} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.toolLabel}>{item.label}</Text>
+                    <Text style={styles.comingSoonHint}>{item.hint}</Text>
+                  </View>
+                  <View style={styles.upcomingPill}>
+                    <Text style={styles.upcomingPillText}>COMING SOON</Text>
+                  </View>
+                </View>
+              ))}
+            </Card>
+          </View>
+        ) : null}
 
         <View style={styles.accountFooter}>
           <Text style={styles.accountLabel}>ACCOUNT</Text>
@@ -285,6 +328,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
+  comingSoonHint: { color: colors.textMuted, fontSize: 11, fontWeight: '600', marginTop: 1 },
+  upcomingPill: {
+    backgroundColor: 'rgba(47, 224, 140, 0.12)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  upcomingPillText: { color: colors.success, fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
   accountFooter: { gap: spacing.sm, marginTop: spacing.sm },
   accountLabel: {
     color: colors.textFaint,

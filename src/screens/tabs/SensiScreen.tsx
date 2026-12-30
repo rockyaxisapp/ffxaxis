@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
+
 import * as Clipboard from 'expo-clipboard';
 
 import { Card } from '../../components/ui';
@@ -24,7 +24,6 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { MainStackParamList } from '../../navigation/types';
 import { colors, radius, spacing, typography } from '../../theme/tokens';
 import type { Sensitivity, StoreProduct } from '../../types/sensi';
-import { PRESET_CATEGORIES } from '../../types/sensi';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -113,9 +112,6 @@ export default function SensiScreen() {
     catalog,
     recommendation,
     settings,
-    activePreset,
-    selectedPresetId,
-    selectPreset,
     loading,
     refreshing,
     error,
@@ -136,18 +132,10 @@ export default function SensiScreen() {
     }).start();
   }, [entrance]);
 
-  const sensitivity: Sensitivity | null = useMemo(() => {
-    if (activePreset) return activePreset.sensitivity;
-    return recommendation?.sensitivity ?? null;
-  }, [activePreset, recommendation]);
-
-  // DPI comes from the admin-managed RAM category recommendation; when the
-  // user previews a different preset, show that preset's DPI instead.
-  const dpi = selectedPresetId
-    ? (activePreset?.dpi ?? recommendation?.dpi ?? null)
-    : (recommendation?.dpi ?? activePreset?.dpi ?? null);
-  const ramCategory = activePreset?.ramCategory ?? recommendation?.ramCategory ?? null;
-  const estimated = !selectedPresetId && Boolean(recommendation?.estimated);
+  const sensitivity: Sensitivity | null = recommendation?.sensitivity ?? null;
+  const dpi = recommendation?.dpi ?? null;
+  const ramCategory = recommendation?.ramCategory ?? null;
+  const estimated = Boolean(recommendation?.estimated);
 
   const flashCopied = useCallback((label: string) => {
     setCopied(label);
@@ -188,11 +176,6 @@ export default function SensiScreen() {
 
   const freeProducts = filteredProducts.filter((p) => p.tier === 'free');
   const premiumProducts = filteredProducts.filter((p) => p.tier === 'premium');
-
-  const presets = catalog?.presets ?? [];
-  const availableCategories = PRESET_CATEGORIES.filter((category) =>
-    presets.some((p) => p.category === category),
-  );
 
   const renderProduct = (product: StoreProduct) => (
     <Pressable
@@ -335,7 +318,6 @@ export default function SensiScreen() {
           </View>
         ) : null}
 
-        {/* ---------------- B. DPI Recommendation ---------------- */}
         {dpi !== null ? (
           <Card style={styles.dpiCard}>
             <View style={styles.cardHead}>
@@ -386,10 +368,7 @@ export default function SensiScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.cardTitle}>In-Game Sensitivity</Text>
-              <Text style={styles.cardSub}>
-                {activePreset ? activePreset.name : 'Recommended values'}
-                {estimated ? ' · estimated' : ''}
-              </Text>
+              <Text style={styles.cardSub}>Recommended values</Text>
             </View>
             <Pressable
               onPress={copyAll}
@@ -423,89 +402,9 @@ export default function SensiScreen() {
           )}
         </Card>
 
-        {/* ---------------- D. Preset Selector ---------------- */}
-        <View style={styles.presetSection}>
-          <View style={styles.presetHeading}>
-            <View style={styles.presetHeadingIcon}>
-              <Ionicons name="options-outline" size={19} color={colors.primaryBright} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>Preset Selector</Text>
-              <Text style={styles.presetIntro}>Choose a profile to preview its sensitivity and DPI.</Text>
-            </View>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.presetRow}
-          >
-            <PresetChip
-              label="Recommended"
-              icon="sparkles-outline"
-              active={!selectedPresetId}
-              onPress={() => selectPreset(null)}
-            />
-            {availableCategories.map((category) => {
-              const preset = presets.find(
-                (p) => p.category === category && (selectedPresetId === p.id || p.ramCategory === ramCategory),
-              ) ?? presets.find((p) => p.id === selectedPresetId && p.category === category) ?? presets.find((p) => p.category === category);
-              if (!preset) return null;
-              return (
-                <PresetChip
-                  key={category}
-                  label={category}
-                  icon={presetCategoryIcon(category)}
-                  active={selectedPresetId === preset.id}
-                  onPress={() => selectPreset(preset.id)}
-                />
-              );
-            })}
-          </ScrollView>
 
-          {selectedPresetId && activePreset ? (
-            <Card style={styles.previewCard}>
-              <View style={styles.previewHead}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.previewTitle}>{activePreset.name}</Text>
-                  <Text style={styles.previewSub}>
-                    {activePreset.category} · {activePreset.ramCategory} · DPI {activePreset.dpi} · v
-                    {activePreset.version}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => selectPreset(null)}
-                  hitSlop={8}
-                  style={styles.previewClose}
-                  accessibilityRole="button"
-                  accessibilityLabel="Back to recommended"
-                >
-                  <Ionicons name="close" size={18} color={colors.textMuted} />
-                </Pressable>
-              </View>
-              <Text style={styles.previewHint}>
-                Preview only — tap Copy on any value to apply it in Free Fire.
-              </Text>
-            </Card>
-          ) : null}
-        </View>
-
-        {/* ---------------- E. Gameplay Boost Tools ---------------- */}
-        <View style={styles.storeSection}>
-          <View style={styles.storeHead}>
-            <View style={styles.storeSectionIcon}>
-              <Ionicons name="game-controller-outline" size={21} color={colors.primaryBright} />
-            </View>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={styles.sectionTitle}>Gameplay Boost Tools</Text>
-              <Text style={styles.storeSectionSubtitle}>
-                {settings?.storeEnabled === false
-                  ? 'The store is currently unavailable.'
-                  : 'Find a setup that fits your play style.'}
-              </Text>
-            </View>
-            <Ionicons name="sparkles-outline" size={20} color={colors.accent} />
-          </View>
-
+        
+                <View style={styles.storeSection}>
           {settings?.announcement ? (
             <View style={styles.announcement}>
               <Ionicons name="megaphone-outline" size={15} color={colors.accent} />
@@ -563,32 +462,12 @@ export default function SensiScreen() {
                 })}
               </ScrollView>
 
-              <View style={[styles.storeToolsGroup, styles.storeToolsGroupFree]}>
-                <View style={styles.storeGroupHeader}>
-                  <View style={styles.storeGroupIcon}>
-                    <Ionicons name="gift-outline" size={16} color={colors.primaryBright} />
-                  </View>
-                  <Text style={styles.storeGroupTitle}>Free Tools</Text>
-                </View>
-                {freeProducts.length > 0 ? (
-                  freeProducts.map(renderProduct)
-                ) : (
-                  <Text style={styles.mutedText}>No free products match your filter.</Text>
-                )}
-              </View>
-
-              <View style={[styles.storeToolsGroup, styles.storeToolsGroupPremium]}>
-                <View style={[styles.storeGroupHeader, styles.storeGroupHeaderPremium]}>
-                  <View style={[styles.storeGroupIcon, styles.storeGroupIconPremium]}>
-                    <Ionicons name="diamond-outline" size={16} color={colors.accent} />
-                  </View>
-                  <Text style={[styles.storeGroupTitle, styles.storeGroupTitlePremium]}>Premium Tools</Text>
-                </View>
-                {premiumProducts.length > 0 ? (
-                  premiumProducts.map(renderProduct)
-                ) : (
-                  <Text style={styles.mutedText}>No premium products match your filter.</Text>
-                )}
+              <View style={styles.storeToolsGroup}>
+                {freeProducts.length > 0 ? freeProducts.map(renderProduct) : null}
+                {premiumProducts.length > 0 ? premiumProducts.map(renderProduct) : null}
+                {freeProducts.length === 0 && premiumProducts.length === 0 ? (
+                  <Text style={styles.mutedText}>No products match your filter.</Text>
+                ) : null}
               </View>
             </View>
           ) : null}
@@ -599,65 +478,7 @@ export default function SensiScreen() {
   );
 }
 
-function presetCategoryIcon(category: string): keyof typeof Ionicons.glyphMap {
-  switch (category) {
-    case 'Default':
-      return 'settings-outline';
-    case 'Low-End':
-      return 'battery-half-outline';
-    case 'Mid-Range':
-      return 'speedometer-outline';
-    case 'High-End':
-      return 'flash-outline';
-    case 'Pro':
-      return 'star-outline';
-    default:
-      return 'options-outline';
-  }
-}
-
-function PresetChip({
-  label,
-  icon,
-  active,
-  onPress,
-}: {
-  label: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  active: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.presetChip,
-        active && styles.presetChipSelected,
-        pressed && styles.presetChipPressed,
-      ]}
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-    >
-      {active ? (
-        <LinearGradient
-          colors={['#2F9BFF', '#1C5FC9']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.presetChipActiveFill}
-        >
-          <Ionicons name={icon} size={16} color={colors.white} />
-          <Text style={[styles.presetChipText, styles.presetChipTextActive]}>{label}</Text>
-          <Ionicons name="checkmark-circle" size={16} color={colors.white} />
-        </LinearGradient>
-      ) : (
-        <View style={styles.presetChipIdle}>
-          <Ionicons name={icon} size={16} color={colors.textMuted} />
-          <Text style={styles.presetChipText}>{label}</Text>
-        </View>
-      )}
-    </Pressable>
-  );
-}
+  
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: 'transparent' },
@@ -809,72 +630,7 @@ const styles = StyleSheet.create({
   mutedText: { color: colors.textFaint, fontSize: typography.small.fontSize },
   sectionTitle: { color: colors.text, fontSize: typography.heading.fontSize, fontWeight: '800' },
   sectionSub: { color: colors.textMuted, fontSize: typography.small.fontSize, marginTop: 2, marginBottom: spacing.sm },
-  presetSection: {
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surface,
-  },
-  presetHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  presetHeadingIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySoft,
-  },
-  presetIntro: { color: colors.textMuted, fontSize: typography.tiny.fontSize, marginTop: 3 },
-  presetRow: { gap: spacing.md, paddingVertical: spacing.xs, paddingRight: spacing.sm },
-  presetChip: {
-    minHeight: 42,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-    backgroundColor: colors.surfaceRaised,
-    overflow: 'hidden',
-  },
-  presetChipSelected: { borderColor: 'rgba(112, 193, 255, 0.75)' },
-  presetChipActiveFill: {
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  presetChipIdle: {
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  presetChipPressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
-  presetChipText: { color: colors.textMuted, fontSize: typography.small.fontSize, fontWeight: '700' },
-  presetChipTextActive: { color: colors.primaryBright },
-  previewCard: {
-    padding: spacing.lg,
-    gap: spacing.md,
-    marginTop: spacing.xs,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-  },
-  previewHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  previewTitle: { color: colors.text, fontSize: typography.body.fontSize, fontWeight: '800' },
-  previewSub: { color: colors.textMuted, fontSize: typography.tiny.fontSize, marginTop: 2 },
-  previewClose: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: colors.surfaceRaised,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  previewHint: { color: colors.textFaint, fontSize: typography.tiny.fontSize },
+  
   storeSection: { gap: spacing.md },
   storeHead: {
     flexDirection: 'row',
@@ -952,11 +708,12 @@ const styles = StyleSheet.create({
   },
   storeGroupTitlePremium: { color: '#BFEAFF' },
   storeToolsGroup: {
-    gap: spacing.sm,
+    gap: spacing.xs,
     marginTop: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.xl,
-    borderWidth: 1,
+    padding: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
   },
   storeToolsGroupFree: {
     borderColor: 'rgba(35, 122, 194, 0.46)',
@@ -1001,9 +758,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: colors.surface,
     borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 182, 72, 0.54)',
-    marginBottom: spacing.lg,
+    borderWidth: 0,
+    borderColor: 'transparent',
+    marginBottom: spacing.md,
     shadowColor: colors.black,
     shadowOpacity: 0.22,
     shadowRadius: 16,

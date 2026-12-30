@@ -34,6 +34,7 @@ type SearchCursor = z.infer<typeof SearchCursorSchema>;
 export interface PlayerSearchDoc {
   uid: string;
   usernameLower: string;
+  ignLower: string;
   realName: string;
   ign: string;
   gameUid: string;
@@ -105,8 +106,13 @@ export function buildKeywords(fields: {
   addTokens(fields.username);
   addTokens(fields.realName);
   addTokens(fields.ign);
-  if (fields.gameUid) tokens.add(fields.gameUid.trim());
-  return Array.from(tokens).slice(0, 120);
+  if (fields.gameUid) {
+    const uid = fields.gameUid.trim();
+    tokens.add(uid);
+    // UID prefixes so typing part of a Free Fire UID still finds the player.
+    for (let i = 2; i <= Math.min(uid.length, 15); i += 1) tokens.add(uid.slice(0, i));
+  }
+  return Array.from(tokens).slice(0, 140);
 }
 
 /** Writes/replaces the search index doc for a user (one write per profile update). */
@@ -127,6 +133,7 @@ export async function syncPlayerSearch(params: {
       {
         uid: params.uid,
         usernameLower: params.username.trim().toLowerCase(),
+        ignLower: params.ign.trim().toLowerCase(),
         realName: params.realName.trim(),
         ign: params.ign.trim(),
         gameUid: params.gameUid.trim(),
@@ -180,9 +187,11 @@ export async function searchPlayers(
   query: string,
   viewerUid: string,
   cursorValue?: string,
+  options: { includeViewer?: boolean } = {},
 ): Promise<PlayerSearchPage> {
   const needle = query.trim().toLowerCase();
   if (needle.length < 2) return { players: [], nextCursor: null };
+  const excludeUid = options.includeViewer ? '__none__' : viewerUid;
   const cursor = cursorValue ? decodeSearchCursor(cursorValue, needle) : null;
   const db = firestore();
   const collection = db.collection(PLAYER_SEARCH);
@@ -193,7 +202,7 @@ export async function searchPlayers(
   if (!cursor) {
     const collectExact = (snapshot: FirebaseFirestore.QuerySnapshot) => {
       for (const doc of snapshot.docs) {
-        if (doc.id === viewerUid || exactIds.has(doc.id)) continue;
+        if (doc.id === excludeUid || exactIds.has(doc.id)) continue;
         exactIds.add(doc.id);
         players.push(mapPlayerSearchDoc(doc.id, doc.data()));
       }
@@ -202,7 +211,13 @@ export async function searchPlayers(
     const byUsername = await collection.where('usernameLower', '==', needle).limit(1).get();
     collectExact(byUsername);
 
-    if (players.length < SEARCH_PAGE_SIZE && /^\d{6,15}$/.test(needle)) {
+    if (players.length < SEARCH_PAGE_SIZE) {
+      // Exact Free Fire IGN (case-insensitive) — indexed field.
+      const byIgn = await collection.where('ignLower', '==', needle).limit(SEARCH_PAGE_SIZE - players.length).get().catch(() => null);
+      if (byIgn) collectExact(byIgn);
+    }
+
+    if (players.length < SEARCH_PAGE_SIZE && /^\d{2,15}$/.test(needle)) {
       const byGameUid = await collection
         .where('gameUid', '==', needle)
         .limit(SEARCH_PAGE_SIZE - players.length)
@@ -231,7 +246,7 @@ export async function searchPlayers(
         break;
       }
       after = doc.id;
-      if (doc.id === viewerUid || exactIds.has(doc.id)) continue;
+      if (doc.id === excludeUid || exactIds.has(doc.id)) continue;
       players.push(mapPlayerSearchDoc(doc.id, doc.data()));
     }
 
@@ -271,6 +286,7 @@ export interface PublicPlayerProfile {
   role: string;
   createdAt: string | null;
   isVerified: boolean;
+  customHud: string;
 }
 
 /** Reads a single public profile by uid (1 read). */
@@ -305,5 +321,6 @@ export async function getPublicPlayerProfile(uid: string): Promise<PublicPlayerP
           ? data.createdAt
           : null,
     isVerified: data.role === 'admin',
+    customHud: String(data.customHud ?? ''),
   };
 }

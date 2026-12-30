@@ -18,6 +18,7 @@ import { MainTabs } from './MainTabs';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
 import PostsFeedScreen from '../screens/PostsFeedScreen';
 import AppSettingsScreen from '../screens/AppSettingsScreen';
+import NotificationPreferencesScreen from '../screens/NotificationPreferencesScreen';
 import CustomHudScreen from '../screens/CustomHudScreen';
 import JoinUsScreen from '../screens/JoinUsScreen';
 import SupportScreen from '../screens/SupportScreen';
@@ -34,6 +35,22 @@ import NearbyPlayersScreen from '../screens/NearbyPlayersScreen';
 import FindTeammatesScreen from '../screens/FindTeammatesScreen';
 import PublicProfileScreen from '../screens/PublicProfileScreen';
 import CallScreen from '../screens/CallScreen';
+import EsportsTeamsScreen from '../screens/EsportsTeamsScreen';
+import CreateTeamScreen from '../screens/CreateTeamScreen';
+import TeamPreviewScreen from '../screens/TeamPreviewScreen';
+import MyTeamScreen from '../screens/MyTeamScreen';
+import EditTeamScreen from '../screens/EditTeamScreen';
+import InvitePlayerScreen from '../screens/InvitePlayerScreen';
+import TeamInvitationsScreen from '../screens/TeamInvitationsScreen';
+import TeamIdDisplayScreen from '../screens/TeamIdDisplayScreen';
+import TeamHistoryScreen from '../screens/TeamHistoryScreen';
+import MatchesScreen from '../screens/MatchesScreen';
+import CompetitiveMatchesScreen from '../screens/CompetitiveMatchesScreen';
+import MyMatchesScreen from '../screens/MyMatchesScreen';
+import MatchDetailScreen from '../screens/MatchDetailScreen';
+import MatchResultScreen from '../screens/MatchResultScreen';
+import LegalScreen from '../screens/LegalScreen';
+import { ToastProvider } from '../components/esports/Toast';
 import { navigationTheme } from './navigationTheme';
 import { navigationRef } from './navigationRef';
 import type { MainStackParamList, RootStackParamList } from './types';
@@ -49,7 +66,8 @@ const appBackground = require('../../assets/images/app-background.jpeg');
  */
 function MainApp() {
   return (
-    <MainStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+    <ToastProvider>
+      <MainStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
       <MainStack.Screen name="MainTabs">
         {() => (
           <ImageBackground source={appBackground} resizeMode="cover" style={styles.background}>
@@ -70,6 +88,11 @@ function MainApp() {
       <MainStack.Screen
         name="AppSettings"
         component={AppSettingsScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="NotificationPreferences"
+        component={NotificationPreferencesScreen}
         options={{ contentStyle: { backgroundColor: '#05070D' } }}
       />
       <MainStack.Screen
@@ -148,11 +171,88 @@ function MainApp() {
         options={{ contentStyle: { backgroundColor: '#05070D' } }}
       />
       <MainStack.Screen
+        name="EsportsTeams"
+        component={EsportsTeamsScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="CreateTeam"
+        component={CreateTeamScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="TeamPreview"
+        component={TeamPreviewScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="MyTeam"
+        component={MyTeamScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="EditTeam"
+        component={EditTeamScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="InvitePlayer"
+        component={InvitePlayerScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="TeamInvitations"
+        component={TeamInvitationsScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="TeamIdDisplay"
+        component={TeamIdDisplayScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="TeamHistory"
+        component={TeamHistoryScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="EsportsMatches"
+        component={MatchesScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="CompetitiveMatches"
+        component={CompetitiveMatchesScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="MyMatches"
+        component={MyMatchesScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="MatchDetail"
+        component={MatchDetailScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="MatchResult"
+        component={MatchResultScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="Legal"
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      >
+        {(props) => <LegalScreen variant={(props.route.params as { variant: 'privacy' | 'terms' }).variant} />}
+      </MainStack.Screen>
+      <MainStack.Screen
         name="Call"
         component={CallScreen}
         options={{ headerShown: false, animation: 'fade', gestureEnabled: false, contentStyle: { backgroundColor: '#03060E' } }}
       />
-    </MainStack.Navigator>
+      </MainStack.Navigator>
+    </ToastProvider>
   );
 }
 
@@ -186,20 +286,38 @@ export function RootNavigator() {
   const [isStateRestored, setIsStateRestored] = useState(false);
   const navStateRef = useRef<PartialState<NavigationState> | undefined>(undefined);
 
-  // Restore the saved navigation state once (keeps the last tab on relaunch).
+  // Restore the saved navigation state once — but only when the app was last
+  // on the main tab root. Never restore pushed detail screens (e.g. a Privacy
+  // screen) or the auth stack, so the app always opens cleanly on Home.
   useEffect(() => {
     AsyncStorage.getItem(NAV_STATE_KEY)
       .then((raw) => {
-        if (raw) setInitialState(JSON.parse(raw) as PartialState<NavigationState>);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as PartialState<NavigationState>;
+        const main = parsed?.routes?.find((r) => r.name === 'Main');
+        const mainState = main?.state as { routes?: { name: string }[]; index?: number } | undefined;
+        const routes = mainState?.routes ?? [];
+        const isMainRoot = routes.length === 1 && routes[0]?.name === 'MainTabs';
+        if (parsed?.routes?.[0]?.name === 'Main' && isMainRoot) {
+          setInitialState(parsed);
+        } else {
+          // Drop stale state (pushed detail screens / auth stack) so the app opens on Home.
+          void AsyncStorage.removeItem(NAV_STATE_KEY).catch(() => undefined);
+        }
       })
       .catch(() => undefined)
       .finally(() => setIsStateRestored(true));
   }, []);
 
   const persistState = (state: NavigationState | undefined) => {
-    if (state) {
-      navStateRef.current = state as unknown as PartialState<NavigationState>;
-    }
+    if (!state) return;
+    // Only persist the main tab root; detail screens are transient.
+    const root = state.routes?.[0];
+    const inner = (state.routes?.[state.index ?? 0]?.state as { routes?: { name: string }[] } | undefined)?.routes;
+    const atRoot = root?.name === 'Main' && state.routes.length === 1;
+    if (!atRoot) return;
+    const timerState = inner && inner.length === 1 && inner[0]?.name === 'MainTabs' ? state : undefined;
+    if (timerState) navStateRef.current = timerState as unknown as PartialState<NavigationState>;
   };
 
   const onReady = () => {
@@ -228,7 +346,6 @@ export function RootNavigator() {
       <NavigationContainer
         key="auth"
         theme={navigationTheme}
-        initialState={initialState}
         onStateChange={persistState}
         onReady={onReady}
       >
@@ -299,7 +416,7 @@ export const linking: LinkingOptions<RootStackParamList> = {
         screens: {
           MainTabs: {
             screens: {
-              DeviceSpecs: 'device',
+              DeviceSpecs: 'home',
               Store: 'store',
               Community: 'community',
               Chats: 'chats',
@@ -311,7 +428,16 @@ export const linking: LinkingOptions<RootStackParamList> = {
           JoinUs: 'join-us',
           Support: 'support',
           AnnouncementDetail: 'notice/:announcementId',
+          NotificationPreferences: 'notification-preferences',
           CreatorProfile: 'creator/:creatorId',
+          EsportsTeams: 'esports-teams',
+          EsportsMatches: 'esports-matches',
+          CompetitiveMatches: 'competitive-matches',
+          MyMatches: 'my-matches',
+          MatchDetail: 'esports-matches/:matchId',
+          MatchResult: 'esports-matches/:matchId/result',
+          Legal: 'legal/:variant',
+          TeamInvitations: 'team-invitations',
         },
       },
     },

@@ -114,6 +114,7 @@ export interface UserProfile {
   updatedAt: Date | null;
   isActive: boolean;
   profileCompleted: boolean;
+  customHud?: string;
 }
 
 /** Fields a user is allowed to edit on their own profile. */
@@ -135,6 +136,7 @@ export interface EditableProfileFields {
   contactEmail?: string;
   socials?: Partial<SocialLinks>;
   deviceName?: string;
+  customHud?: string;
 }
 
 /** A search result row (from the low-read playerSearch index). */
@@ -172,6 +174,29 @@ export interface PublicPlayerProfile {
   role: UserRole | string;
   createdAt: string | null;
   isVerified: boolean;
+  customHud?: string;
+}
+
+export interface PublicTeamSummary {
+  teamId: string;
+  teamIdCode: string;
+  teamName: string;
+  teamBio: string;
+  categoryId: string;
+  categoryName: string;
+  ranking: number | null;
+  role: 'leader' | 'member';
+  memberCount: number;
+  members: { uid: string; username: string; ign: string; avatar: string; role: string }[];
+  matchesPlayed: number;
+  matchesCompleted: number;
+}
+
+export interface PublicProfileBundle {
+  player: PublicPlayerProfile;
+  team: PublicTeamSummary | null;
+  matchesPlayed: number;
+  matchesCompleted: number;
 }
 
 export type AuthStatus =

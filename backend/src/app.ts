@@ -19,6 +19,12 @@ import { teammateRouter } from './routes/teammate_routes.js';
 import { supportRouter } from './routes/support_routes.js';
 import { supportAdminRouter } from './routes/support_admin_routes.js';
 import { feedRouter } from './routes/feed_routes.js';
+import { esportsRouter } from './routes/esports_routes.js';
+import { esportsAdminRouter } from './routes/esports_admin_routes.js';
+import { matchRouter } from './routes/match_routes.js';
+import { matchAdminRouter } from './routes/match_admin_routes.js';
+import { adminUsersRouter } from './routes/admin_users_routes.js';
+import { homeRouter } from './routes/home_routes.js';
 
 /**
  * Builds the Express application. Kept separate from the server entrypoint
@@ -96,7 +102,13 @@ export function createApp(): Express {
   app.use('/api/admin/chats', chatAdminRouter);
   app.use('/api/support', supportRouter);
   app.use('/api/feed', feedRouter);
+  app.use('/api/home', homeRouter);
   app.use('/api/admin/support', supportAdminRouter);
+  app.use('/api/admin/esports', esportsAdminRouter);
+  app.use('/api/esports', esportsRouter);
+  app.use('/api/admin/matches', matchAdminRouter);
+  app.use('/api/admin/users', adminUsersRouter);
+  app.use('/api/matches', matchRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api', userRouter);
 

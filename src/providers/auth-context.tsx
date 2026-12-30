@@ -18,7 +18,6 @@ import {
   signOutAuth,
 } from '../services/authService';
 import {
-  createGoogleUserProfile,
   createIncompleteProfile,
   createUserProfile,
   getUserProfile as fetchUserProfile,
@@ -33,9 +32,16 @@ import {
 } from '../services/apiClient';
 import { friendlyAuthError } from '../utils/errors';
 import { configureNotificationHandler, registerForPushNotifications } from '../services/pushNotifications';
+import * as Notifications from 'expo-notifications';
 import { registerChatPushToken } from '../services/chatService';
 import { chatRealtime, type RealtimeEvent } from '../services/chatRealtime';
-import { navigateToIncomingCall } from '../navigation/navigationRef';
+import {
+  navigateToAnnouncement,
+  navigateToConversation,
+  navigateToIncomingCall,
+  navigateToMatchDetail,
+  navigateToNotificationPreferences,
+} from '../navigation/navigationRef';
 import type { CallSession } from '../types/chat';
 import type { LoginInput, RegisterInput } from '../types/auth';
 import type { UserProfile } from '../types/user';
@@ -56,8 +62,12 @@ export interface AuthContextValue {
   isRestoring: boolean;
   /** True while the backend profile is being fetched. */
   isProfileLoading: boolean;
-  /** Present when the backend could not load the signed-in user's profile. */
+  /** Present when the backend could not load the signed-in user's profile (no cached profile). */
   profileError: string | null;
+  /** Transient, non-blocking notice for a refresh failure (shown as a top bubble for ~2s). */
+  profileNotice: string | null;
+  /** Clears the transient profile notice. */
+  clearProfileNotice: () => void;
   /** Keeps the registration form open while a Google profile is being completed. */
   isGoogleRegistrationPending: boolean;
   /** Keeps auth navigation mounted while a new email account is being created. */
@@ -69,10 +79,12 @@ export interface AuthContextValue {
   signIn: (input: LoginInput) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
   /**
-   * Google sign-in (returning users). Resolves to `false` when the user
-   * simply closed the account chooser.
+   * Google sign-in (returning users) → resolves null when signed in.
+   * Returns a Google prefill object when the account is new/incomplete, so the
+   * caller can open the Register screen to finish the profile.
+   * Resolves to null if the user simply closed the account chooser.
    */
-  signInWithGoogle: () => Promise<boolean>;
+  signInWithGoogle: () => Promise<GooglePrefill | null>;
   /**
    * Google register: authenticates with Google and returns the account's
    * Google identity so the registration form can be prefilled and the user
@@ -110,6 +122,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isRegistrationPending, setIsRegistrationPending] = useState(false);
   const [isGoogleSignInPending, setIsGoogleSignInPending] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const clearProfileNotice = useCallback(() => setProfileNotice(null), []);
 
   const profile = profileState?.profile ?? null;
   const sessionUid = profileState?.uid ?? null;
@@ -131,6 +145,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [sessionUid]);
 
+  // Push-notification tap routing: open the right screen based on the payload.
+  // Works for taps while the app is running and for the cold-start launch tap.
+  useEffect(() => {
+    if (!sessionUid) return;
+    let handled = false;
+
+    const route = (response: Notifications.NotificationResponse | null | undefined) => {
+      const data = (response?.notification.request.content.data ?? {}) as Record<string, unknown>;
+      const type = String(data.type ?? '');
+      const str = (key: string) => (typeof data[key] === 'string' ? String(data[key]) : '');
+      // Invalid/expired actions simply do nothing (no match/announcement data).
+      if (type === 'incoming_call' && str('callId')) {
+        navigateToIncomingCall({
+          callId: str('callId'),
+          kind: str('callKind') === 'video' ? 'video' : 'voice',
+          isGroup: str('isGroup') === '1',
+          conversationId: str('conversationId'),
+          role: 'callee',
+          peerName: str('callerName') || 'FFx Axis user',
+        });
+        return;
+      }
+      if ((type === 'chat_message' || type === 'missed_call') && str('conversationId')) {
+        navigateToConversation({
+          conversationId: str('conversationId'),
+          title: 'Chat',
+          isGroup: str('isGroup') === '1',
+        });
+        return;
+      }
+      if (type === 'match' && str('matchId')) {
+        navigateToMatchDetail(str('matchId'));
+        return;
+      }
+      if (type === 'community_announcement' && str('announcementId')) {
+        navigateToAnnouncement(str('announcementId'));
+        return;
+      }
+      if (type === 'community_announcement') {
+        navigateToNotificationPreferences();
+      }
+    };
+
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      route(response);
+    });
+
+    // Handle the tap that launched the app from a cold start (once).
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (!handled && response) {
+          handled = true;
+          // Delay slightly so the navigation tree is mounted.
+          setTimeout(() => route(response), 400);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      sub.remove();
+    };
+  }, [sessionUid]);
+
   // App-wide incoming call listener: opens the Call screen (ringing UI) no
   // matter which tab/screen is focused when a call arrives.
   useEffect(() => {
@@ -147,6 +224,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role: 'callee',
         peerName: call.callerName ?? 'FFx Axis user',
       });
+    });
+    return unsubscribe;
+  }, [sessionUid]);
+
+  // App-wide match notification listener: a match notification opens the
+  // corresponding match details page (deduped so the same notification does not
+  // navigate twice in a row).
+  useEffect(() => {
+    if (!sessionUid) return;
+    let lastKey = '';
+    const unsubscribe = chatRealtime.addListener((event: RealtimeEvent) => {
+      if (event.type !== 'match' || event.event !== 'notification' || !event.matchId) return;
+      const key = `${event.matchId}|${event.title ?? ''}|${event.body ?? ''}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      navigateToMatchDetail(event.matchId);
     });
     return unsubscribe;
   }, [sessionUid]);
@@ -179,7 +272,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               setProfileState(null);
               return;
             }
-            setProfileError(friendlyAuthError(err));
+            // A cached profile exists → don't block the whole app. Show a short
+            // top bubble instead (e.g. when the backend hits a Firestore quota limit).
+            setProfileNotice(friendlyAuthError(err));
           });
       } else {
         setIsRestoring(false);
@@ -201,27 +296,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /**
-   * Google sign-in. A first-time Google account gets a backend profile
-   * created automatically (unique username derived from the account name);
-   * returning users just load their existing profile.
+   * Google sign-in. Returning users load their existing profile. A brand-new
+   * Google account is NOT auto-provisioned here: the caller navigates to the
+   * Register screen with a Google prefill so the user fills the remaining
+   * profile fields on the same register page (email prefilled, no password).
+   * Returns the Google identity when the account is new, or null when signed in.
    */
-  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
+  const signInWithGoogle = useCallback(async (): Promise<GooglePrefill | null> => {
     setIsGoogleSignInPending(true);
     try {
-      const { isNewUser } = await signInWithGoogleAuth();
+      const { isNewUser, user } = await signInWithGoogleAuth();
+      if (isNewUser) {
+        // Drop the temporary session so the app stays on the auth stack while
+        // the Register screen finishes the profile.
+        await clearBackendSession().catch(() => undefined);
+        setProfileState(null);
+        setProfileError(null);
+        return {
+          uid: user.uid,
+          displayName: user.displayName ?? '',
+          email: user.email ?? '',
+          photoUrl: user.photoURL ?? '',
+        };
+      }
       const session = await exchangeFirebaseSession();
-
-      let current = session.user;
-      if (isNewUser || !current.profileCompleted) {
-        const created = await createGoogleUserProfile();
-        current = created;
-        await updateStoredUser(created);
+      const current = session.user;
+      // A Google account that exists but has an incomplete profile is routed to
+      // the register form as well (no password required).
+      if (!current.profileCompleted) {
+        return {
+          uid: current.uid,
+          displayName: user.displayName ?? current.realName ?? '',
+          email: user.email ?? current.email ?? '',
+          photoUrl: user.photoURL ?? current.profileImageUrl ?? '',
+        };
       }
       setProfileState({ uid: current.uid, profile: current });
       setProfileError(null);
-      return true;
+      return null;
     } catch (err) {
-      if (err instanceof GoogleSignInCancelledError) return false;
+      if (err instanceof GoogleSignInCancelledError) return null;
       throw new Error(friendlyAuthError(err));
     } finally {
       setIsGoogleSignInPending(false);
@@ -317,9 +431,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (next) {
         await updateStoredUser(next);
         setProfileState({ uid: next.uid, profile: next });
+        setProfileNotice(null);
       }
     } catch (err) {
-      setProfileError(friendlyAuthError(err));
+      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+        void clearBackendSession();
+        setProfileState(null);
+        return;
+      }
+      // Cached profile exists → show a brief top bubble instead of blocking the app.
+      setProfileNotice(friendlyAuthError(err));
     }
   }, [sessionUid]);
 
@@ -332,6 +453,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isRestoring,
       isProfileLoading,
       profileError,
+      profileNotice,
+      clearProfileNotice,
       isGoogleRegistrationPending,
       isRegistrationPending,
       isGoogleSignInPending,
@@ -352,6 +475,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isRestoring,
       isProfileLoading,
       profileError,
+      profileNotice,
+      clearProfileNotice,
       isGoogleRegistrationPending,
       isRegistrationPending,
       isGoogleSignInPending,

@@ -53,3 +53,18 @@ export async function getActiveSession(jti: string, uid: string): Promise<Sessio
 export async function revokeSession(jti: string): Promise<void> {
   await sessionRef(jti).delete();
 }
+
+/** Revokes every active session belonging to a user (used on account deletion). */
+export async function revokeAllSessionsForUser(uid: string): Promise<number> {
+  const snap = await firestore().collection(SESSIONS).where('uid', '==', uid).get().catch(() => null);
+  if (!snap || snap.empty) return 0;
+  const batch = firestore().batch();
+  let count = 0;
+  for (const doc of snap.docs) {
+    batch.delete(doc.ref);
+    count += 1;
+    if (count % 400 === 0) await batch.commit();
+  }
+  await batch.commit().catch(() => undefined);
+  return count;
+}

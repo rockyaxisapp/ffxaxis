@@ -2,26 +2,62 @@ import { apiRequest, getApiBaseUrl, getSessionToken } from './apiClient';
 import type {
   FeedAttachment,
   FeedComment,
-  FeedPage,
+  FeedCommentsPage,
   FeedPost,
+  FeedPostDraft,
+  FeedPostQuery,
   FeedPostsPage,
 } from '../types/feed';
 
-export async function fetchFeedPosts(cursor?: string): Promise<FeedPostsPage> {
-  const query = new URLSearchParams({ limit: '20' });
-  if (cursor) query.set('cursor', cursor);
-  return apiRequest<FeedPostsPage>(`/api/feed/posts?${query.toString()}`);
+/** Default page size — kept small to stay light on Firestore reads. */
+export const FEED_PAGE_SIZE = 8;
+
+export async function fetchFeedPosts(
+  query: FeedPostQuery = {},
+  cursor?: string,
+): Promise<FeedPostsPage> {
+  const params = new URLSearchParams({ limit: String(query.limit ?? FEED_PAGE_SIZE) });
+  if (query.scope) params.set('scope', query.scope);
+  if (query.category) params.set('category', query.category);
+  if (query.q) params.set('q', query.q);
+  // Category counts are not shown in the UI — skip the extra aggregation queries.
+  params.set('facets', '0');
+  if (cursor) params.set('cursor', cursor);
+  try {
+    return await apiRequest<FeedPostsPage>(`/api/feed/posts?${params.toString()}`);
+  } catch (error) {
+    // A stale cursor (deleted post) is recoverable — fall back to the first page.
+    if (cursor && error instanceof Error && /cursor/i.test(error.message)) {
+      params.delete('cursor');
+      return apiRequest<FeedPostsPage>(`/api/feed/posts?${params.toString()}`);
+    }
+    throw error;
+  }
 }
 
-export async function createFeedPost(input: {
-  title: string;
-  description: string;
-  attachments: FeedAttachment[];
-}): Promise<{ post: FeedPost; nextPostAt: string }> {
-  return apiRequest<{ post: FeedPost; nextPostAt: string }>('/api/feed/posts', {
+export async function createFeedPost(
+  input: FeedPostDraft,
+): Promise<{ post: FeedPost; nextPostAt: string | null }> {
+  return apiRequest<{ post: FeedPost; nextPostAt: string | null }>('/api/feed/posts', {
     method: 'POST',
     body: input,
   });
+}
+
+/** Partial update of an own post (edit content, category, privacy or attachments). */
+export async function updateFeedPost(
+  postId: string,
+  patch: Partial<FeedPostDraft>,
+): Promise<FeedPost> {
+  const data = await apiRequest<{ post: FeedPost }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}`,
+    { method: 'PATCH', body: patch },
+  );
+  return data.post;
+}
+
+export async function deleteFeedPost(postId: string): Promise<void> {
+  await apiRequest(`/api/feed/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
 }
 
 export async function uploadFeedMedia(file: {
@@ -78,21 +114,36 @@ export async function toggleFeedPostLike(
   );
 }
 
+/** Top-level comments only (replies are fetched per thread on demand to save reads). */
 export async function fetchFeedComments(
   postId: string,
   cursor?: string,
-): Promise<FeedPage<FeedComment>> {
-  const query = new URLSearchParams({ limit: '15' });
+): Promise<FeedCommentsPage> {
+  const query = new URLSearchParams({ limit: '10' });
   if (cursor) query.set('cursor', cursor);
-  return apiRequest<FeedPage<FeedComment>>(
+  return apiRequest<FeedCommentsPage>(
     `/api/feed/posts/${encodeURIComponent(postId)}/comments?${query.toString()}`,
   );
 }
 
-export async function addFeedComment(postId: string, body: string): Promise<FeedComment> {
-  const data = await apiRequest<{ comment: FeedComment }>(
-    `/api/feed/posts/${encodeURIComponent(postId)}/comments`,
-    { method: 'POST', body: { body } },
+export async function fetchFeedCommentReplies(
+  postId: string,
+  commentId: string,
+): Promise<FeedComment[]> {
+  const data = await apiRequest<{ replies: FeedComment[] }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}/replies`,
   );
-  return data.comment;
+  return data.replies;
+}
+
+export async function addFeedComment(
+  postId: string,
+  body: string,
+  parentId?: string,
+): Promise<{ comment: FeedComment; parentReplyCount: number | null }> {
+  const data = await apiRequest<{ comment: FeedComment; parentReplyCount: number | null }>(
+    `/api/feed/posts/${encodeURIComponent(postId)}/comments`,
+    { method: 'POST', body: parentId ? { body, parentId } : { body } },
+  );
+  return data;
 }

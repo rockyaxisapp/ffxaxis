@@ -140,6 +140,7 @@ export default function EditProfileScreen() {
     toProfileGender(profile?.gender ?? 'Prefer not to say'),
   );
   const [bio, setBio] = useState(profile?.bio ?? '');
+  const [customHud, setCustomHud] = useState(profile?.customHud ?? '');
   const [contactPhone, setContactPhone] = useState(profile?.contactPhone ?? '');
   const [contactEmail, setContactEmail] = useState(profile?.contactEmail ?? '');
   const [socials, setSocials] = useState<SocialLinks>({ ...EMPTY_SOCIALS, ...(profile?.socials ?? {}) });
@@ -330,6 +331,7 @@ export default function EditProfileScreen() {
         country,
         language,
         bio: bio.trim(),
+        customHud: customHud.trim(),
         contactPhone: contactPhone.trim(),
         contactEmail: contactEmail.trim(),
         profileImageUrl: avatar,
@@ -360,6 +362,7 @@ export default function EditProfileScreen() {
     country,
     language,
     bio,
+    customHud,
     contactPhone,
     contactEmail,
     avatar,
@@ -527,6 +530,7 @@ export default function EditProfileScreen() {
               <SelectField label="Language" value={language} onPress={() => setOpenPicker(openPicker === 'language' ? null : 'language')} open={openPicker === 'language'} />
               {openPicker === 'language' ? selectOptions(LANGUAGES, setLanguage, language) : null}
               <Field label="Bio" placeholder="Tell players about yourself…" value={bio} onChange={setBio} multiline />
+              <Field label="Free Fire Custom HUD" placeholder="Your custom HUD code (optional)" value={customHud} onChange={setCustomHud} hint="Shown on your profile" />
               <Field
                 label="Device"
                 placeholder="Detected from your device"

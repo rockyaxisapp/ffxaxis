@@ -12,14 +12,6 @@ import { z } from 'zod';
 export const SENSITIVITY_MIN = 160;
 export const SENSITIVITY_MAX = 190;
 
-export const PRESET_CATEGORIES = [
-  'Default',
-  'Low-End',
-  'Mid-Range',
-  'High-End',
-  'Pro',
-] as const;
-
 export const RAM_CATEGORIES = ['2GB', '3GB', '4GB', '6GB', '8GB', '12GB'] as const;
 
 const ramCategoryId = z
@@ -54,45 +46,6 @@ export const RandomRangeSchema = z
 
 export type RandomRange = z.infer<typeof RandomRangeSchema>;
 
-/** A preset is (category, RAM category) → DPI + sensitivity values. */
-export const PresetInputSchema = z
-  .object({
-    name: z.string().trim().min(2).max(60),
-    category: z.enum(PRESET_CATEGORIES),
-    ramCategory: ramCategoryId,
-    dpi: intInRange(200, 1200),
-    sensitivity: SensitivitySchema,
-    isActive: z.boolean().optional(),
-    randomRange: RandomRangeSchema.optional(),
-  })
-  .strict();
-
-export const PresetPatchSchema = z
-  .object({
-    name: z.string().trim().min(2).max(60).optional(),
-    category: z.enum(PRESET_CATEGORIES).optional(),
-    ramCategory: ramCategoryId.optional(),
-    dpi: intInRange(200, 1200).optional(),
-    sensitivity: SensitivitySchema.partial().strict().optional(),
-    isActive: z.boolean().optional(),
-    randomRange: RandomRangeSchema.optional(),
-  })
-  .strict()
-  .refine((value) => Object.values(value).some((v) => v !== undefined), {
-    message: 'At least one field must be provided',
-  });
-
-export const GeneratePresetSchema = z
-  .object({
-    name: z.string().trim().min(2).max(60),
-    category: z.enum(PRESET_CATEGORIES),
-    ramCategory: ramCategoryId,
-    dpi: intInRange(200, 1200),
-    general: intInRange(1, 300),
-    randomRange: RandomRangeSchema.optional(),
-  })
-  .strict();
-
 export const RamCategoryInputSchema = z
   .object({
     ramCategory: ramCategoryId,
@@ -124,7 +77,6 @@ export const DeviceOverrideInputSchema = z
     manufacturer: z.string().trim().max(80).default(''),
     model: z.string().trim().max(120).default(''),
     ramCategory: ramCategoryId,
-    presetId: z.string().trim().min(1).max(128).nullable().optional(),
     dpiOverride: intInRange(200, 1200).nullable().optional(),
     sensitivityOverride: SensitivitySchema.nullable().optional(),
     notes: z.string().trim().max(500).default(''),
@@ -179,9 +131,6 @@ export const AppSettingsPatchSchema = z
     message: 'At least one field must be provided',
   });
 
-export type PresetInput = z.infer<typeof PresetInputSchema>;
-export type PresetPatch = z.infer<typeof PresetPatchSchema>;
-export type GeneratePresetInput = z.infer<typeof GeneratePresetSchema>;
 export type RamCategoryInput = z.infer<typeof RamCategoryInputSchema>;
 export type RamCategoryPatch = z.infer<typeof RamCategoryPatchSchema>;
 export type DeviceOverrideInput = z.infer<typeof DeviceOverrideInputSchema>;

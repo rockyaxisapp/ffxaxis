@@ -7,7 +7,6 @@ import {
   buildRecommendation,
   getAppSettings,
   getProduct,
-  listPresets,
   listProducts,
   listRamCategories,
   recordDeviceProfile,
@@ -46,15 +45,14 @@ function parseDevice(body: unknown) {
  * GET /api/sensi/catalog
  *
  * Everything the Sensi screen needs in one request: active RAM categories,
- * published presets, app settings and published products. Cached server-side.
+ * app settings and published products. Cached server-side.
  */
 sensiRouter.get(
   '/catalog',
   requireSession,
   asyncHandler(async (_req, res) => {
-    const [ramCategories, presets, settings, products] = await Promise.all([
+    const [ramCategories, settings, products] = await Promise.all([
       listRamCategories(false),
-      listPresets(false),
       getAppSettings(),
       listProducts(false),
     ]);
@@ -62,7 +60,6 @@ sensiRouter.get(
       ok: true,
       data: {
         ramCategories,
-        presets,
         settings,
         products,
         serverTime: new Date().toISOString(),
@@ -85,7 +82,7 @@ sensiRouter.get(
  * POST /api/sensi/recommendation
  *
  * Body: detected device info. Returns the full recommendation (DPI + all
- * sensitivity values) for the device's RAM category and active preset.
+ * sensitivity values) for the device's RAM category.
  */
 sensiRouter.post(
   '/recommendation',

@@ -1,8 +1,18 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
+import type { FeedScope } from '../types/feed';
+import type { CreateTeamDraft } from '../screens/CreateTeamScreen';
+
+export interface GooglePrefillParam {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoUrl: string;
+}
+
 export type AuthStackParamList = {
   Login: undefined;
-  Register: undefined;
+  Register: { googlePrefill?: GooglePrefillParam } | undefined;
   ForgotPassword: undefined;
 };
 
@@ -11,6 +21,7 @@ export type MainTabParamList = {
   Store: undefined;
   Community: undefined;
   Chats: undefined;
+  GamingPosts: undefined;
   Advanced: undefined;
 };
 
@@ -22,8 +33,9 @@ export type RootStackParamList = {
 export type MainStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList>;
   ProductDetail: { productId: string };
-  PostsFeed: undefined;
+  PostsFeed: { initialScope?: FeedScope } | undefined;
   AppSettings: undefined;
+  NotificationPreferences: undefined;
   CustomHud: undefined;
   JoinUs: undefined;
   Support: undefined;
@@ -44,6 +56,21 @@ export type MainStackParamList = {
   SearchPlayers: undefined;
   NearbyPlayers: undefined;
   FindTeammates: undefined;
+  EsportsTeams: undefined;
+  CreateTeam: undefined;
+  TeamPreview: { draft: CreateTeamDraft };
+  MyTeam: undefined;
+  EditTeam: { name: string; bio: string };
+  InvitePlayer: { tab?: 'invite' | 'sent' } | undefined;
+  TeamInvitations: undefined;
+  TeamIdDisplay: undefined;
+  TeamHistory: undefined;
+  Legal: { variant: 'privacy' | 'terms' };
+  EsportsMatches: undefined;
+  CompetitiveMatches: undefined;
+  MyMatches: undefined;
+  MatchDetail: { matchId: string };
+  MatchResult: { matchId: string };
   PublicProfile: { uid: string };
   Call: {
     callId: string;

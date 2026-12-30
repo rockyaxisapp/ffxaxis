@@ -1,4 +1,3 @@
-import { randomInt } from 'node:crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
 import { ApiError } from '../lib/errors.js';
@@ -8,9 +7,6 @@ import {
   SENSITIVITY_MIN,
   type AppSettingsPatch,
   type DeviceOverrideInput,
-  type GeneratePresetInput,
-  type PresetInput,
-  type PresetPatch,
   type ProductInput,
   type ProductPatch,
   type RamCategoryInput,
@@ -23,7 +19,6 @@ import {
  *
  * Collections (single source of truth, Admin-SDK only):
  *   deviceProfiles        — device-specific overrides (by normalized device key)
- *   sensitivityPresets    — presets keyed by category + RAM category
  *   dpiRecommendations    — RAM categories with DPI recommendations
  *   tools                 — marketplace products (free & premium)
  *   productCategories     — store categories
@@ -33,7 +28,6 @@ import {
 
 const COLLECTIONS = {
   deviceProfiles: 'deviceProfiles',
-  sensitivityPresets: 'sensitivityPresets',
   dpiRecommendations: 'dpiRecommendations',
   tools: 'tools',
   productCategories: 'productCategories',
@@ -43,8 +37,6 @@ const COLLECTIONS = {
 
 const SETTINGS_DOC = 'global';
 
-export type PresetCategory = 'Default' | 'Low-End' | 'Mid-Range' | 'High-End' | 'Pro';
-
 export interface Sensitivity {
   general: number;
   redDot: number;
@@ -52,20 +44,6 @@ export interface Sensitivity {
   scope4x: number;
   sniper: number;
   freeLook: number;
-}
-
-export interface SensitivityPreset {
-  id: string;
-  name: string;
-  category: PresetCategory;
-  ramCategory: string;
-  dpi: number;
-  sensitivity: Sensitivity;
-  isActive: boolean;
-  version: number;
-  randomRange: RandomRange;
-  createdAt: string | null;
-  updatedAt: string | null;
 }
 
 export interface DpiRecommendation {
@@ -86,7 +64,6 @@ export interface DeviceOverride {
   manufacturer: string;
   model: string;
   ramCategory: string;
-  presetId: string | null;
   dpiOverride: number | null;
   sensitivityOverride: Sensitivity | null;
   notes: string;
@@ -137,11 +114,9 @@ export interface DeviceInput {
 }
 
 export interface Recommendation {
-  category: PresetCategory;
   ramCategory: string;
   dpi: number;
   sensitivity: Sensitivity;
-  preset: SensitivityPreset | null;
   deviceOverride: DeviceOverride | null;
   estimated: boolean;
   estimatedLabel: string | null;
@@ -339,10 +314,7 @@ export async function deleteRamCategory(ramCategory: string): Promise<void> {
   clearRamCache();
 }
 
-/* ------------------------------------------------------------------ */
-/* Sensitivity presets                                                 */
-/* ------------------------------------------------------------------ */
-
+/** Normalizes a stored sensitivity object to the canonical 6 fields. */
 function normalizeSensitivity(value: unknown, fallback: Sensitivity): Sensitivity {
   const data = (value ?? {}) as Partial<Sensitivity>;
   const pick = (key: keyof Sensitivity) => {
@@ -359,27 +331,7 @@ function normalizeSensitivity(value: unknown, fallback: Sensitivity): Sensitivit
   };
 }
 
-function mapPreset(id: string, data: Record<string, unknown>): SensitivityPreset {
-  const range = (data.randomRange ?? DEFAULT_RANGE) as Partial<RandomRange>;
-  return {
-    id,
-    name: String(data.name ?? 'Preset'),
-    category: (data.category as PresetCategory) ?? 'Default',
-    ramCategory: String(data.ramCategory ?? '4GB'),
-    dpi: asNumber(data.dpi, 450),
-    sensitivity: normalizeSensitivity(data.sensitivity, BASE_SENSITIVITY),
-    isActive: data.isActive !== false,
-    version: asNumber(data.version, 1),
-    randomRange: {
-      min: asNumber(range.min, DEFAULT_RANGE.min),
-      max: asNumber(range.max, DEFAULT_RANGE.max),
-    },
-    createdAt: toIso(data.createdAt),
-    updatedAt: toIso(data.updatedAt),
-  };
-}
-
-const BASE_SENSITIVITY: Sensitivity = {
+const FALLBACK_SENSITIVITY: Sensitivity = {
   general: 185,
   redDot: 180,
   scope2x: 180,
@@ -387,145 +339,6 @@ const BASE_SENSITIVITY: Sensitivity = {
   sniper: 180,
   freeLook: 180,
 };
-
-let presetCache: { value: SensitivityPreset[]; expiresAt: number } | null = null;
-const PRESET_TTL_MS = 60_000;
-
-export function clearPresetCache(): void {
-  presetCache = null;
-}
-
-/** Returns presets ordered by category, optionally only active ones. */
-export async function listPresets(includeInactive = false): Promise<SensitivityPreset[]> {
-  if (!includeInactive && presetCache && presetCache.expiresAt > Date.now()) {
-    return presetCache.value;
-  }
-  const snapshot = await firestore().collection(COLLECTIONS.sensitivityPresets).get();
-  const items = snapshot.docs
-    .map((doc) => mapPreset(doc.id, doc.data()))
-    .filter((item) => (includeInactive ? true : item.isActive))
-    .sort(
-      (a, b) =>
-        a.category.localeCompare(b.category) ||
-        a.ramCategory.localeCompare(b.ramCategory) ||
-        a.name.localeCompare(b.name),
-    );
-  if (!includeInactive) presetCache = { value: items, expiresAt: Date.now() + PRESET_TTL_MS };
-  return items;
-}
-
-export async function getPreset(id: string): Promise<SensitivityPreset | null> {
-  const doc = await firestore().collection(COLLECTIONS.sensitivityPresets).doc(id).get();
-  if (!doc.exists) return null;
-  return mapPreset(doc.id, doc.data() ?? {});
-}
-
-export async function createPreset(input: PresetInput): Promise<SensitivityPreset> {
-  const settings = await getAppSettings();
-  const ref = firestore().collection(COLLECTIONS.sensitivityPresets).doc();
-  const now = FieldValue.serverTimestamp();
-  const range = input.randomRange ?? settings.sensitivityRange;
-
-  await ref.create({
-    name: input.name,
-    category: input.category,
-    ramCategory: input.ramCategory,
-    dpi: input.dpi,
-    sensitivity: input.sensitivity,
-    isActive: input.isActive !== false,
-    version: 1,
-    randomRange: range,
-    createdAt: now,
-    updatedAt: now,
-  });
-  clearPresetCache();
-  return (await getPreset(ref.id))!;
-}
-
-export async function updatePreset(id: string, patch: PresetPatch): Promise<SensitivityPreset> {
-  const ref = firestore().collection(COLLECTIONS.sensitivityPresets).doc(id);
-  const existing = await ref.get();
-  if (!existing.exists) throw new ApiError(404, 'preset_not_found', 'Preset not found');
-
-  const update: Record<string, unknown> = {
-    updatedAt: FieldValue.serverTimestamp(),
-    version: FieldValue.increment(1),
-  };
-  if (patch.name !== undefined) update.name = patch.name;
-  if (patch.category !== undefined) update.category = patch.category;
-  if (patch.ramCategory !== undefined) update.ramCategory = patch.ramCategory;
-  if (patch.dpi !== undefined) update.dpi = patch.dpi;
-  if (patch.isActive !== undefined) update.isActive = patch.isActive;
-  if (patch.randomRange !== undefined) update.randomRange = patch.randomRange;
-  if (patch.sensitivity !== undefined) {
-    for (const [key, value] of Object.entries(patch.sensitivity)) {
-      if (value !== undefined) update[`sensitivity.${key}`] = value;
-    }
-  }
-
-  await ref.update(update);
-  clearPresetCache();
-  return (await getPreset(id))!;
-}
-
-export async function deletePreset(id: string): Promise<void> {
-  const ref = firestore().collection(COLLECTIONS.sensitivityPresets).doc(id);
-  const existing = await ref.get();
-  if (!existing.exists) throw new ApiError(404, 'preset_not_found', 'Preset not found');
-  await ref.delete();
-  clearPresetCache();
-}
-
-/**
- * Generates distinct, randomized scope values within the configured range and
- * saves the preset once. Values are never re-rolled when the user opens the
- * screen — they are persisted so every client sees the same recommendation.
- */
-export function generateScopeValues(range: RandomRange): Pick<
-  Sensitivity,
-  'redDot' | 'scope2x' | 'scope4x' | 'sniper' | 'freeLook'
-> {
-  const keys = ['redDot', 'scope2x', 'scope4x', 'sniper', 'freeLook'] as const;
-  const min = Math.max(SENSITIVITY_MIN, Math.min(range.min, range.max));
-  const max = Math.min(SENSITIVITY_MAX, Math.max(range.min, range.max));
-  const span = max - min + 1;
-
-  const values: number[] = [];
-  if (span >= keys.length) {
-    // Pick unique values so no two settings share the same number.
-    const pool = Array.from({ length: span }, (_, i) => min + i);
-    for (let i = 0; i < keys.length; i += 1) {
-      const index = randomInt(0, pool.length);
-      values.push(pool.splice(index, 1)[0]!);
-    }
-  } else {
-    for (let i = 0; i < keys.length; i += 1) values.push(randomInt(min, max + 1));
-  }
-
-  return {
-    redDot: values[0]!,
-    scope2x: values[1]!,
-    scope4x: values[2]!,
-    sniper: values[3]!,
-    freeLook: values[4]!,
-  };
-}
-
-export async function generatePreset(input: GeneratePresetInput): Promise<SensitivityPreset> {
-  const settings = await getAppSettings();
-  const range = input.randomRange ?? settings.sensitivityRange;
-  const scope = generateScopeValues(range);
-
-  return createPreset({
-    name: input.name,
-    category: input.category,
-    ramCategory: input.ramCategory,
-    dpi: input.dpi,
-    sensitivity: { general: input.general, ...scope },
-    isActive: false, // generated presets are drafts until an admin publishes them
-    randomRange: range,
-  });
-}
 
 /* ------------------------------------------------------------------ */
 /* Device overrides                                                    */
@@ -538,10 +351,9 @@ function mapDeviceOverride(id: string, data: Record<string, unknown>): DeviceOve
     manufacturer: String(data.manufacturer ?? ''),
     model: String(data.model ?? ''),
     ramCategory: String(data.ramCategory ?? ''),
-    presetId: typeof data.presetId === 'string' ? data.presetId : null,
     dpiOverride: typeof data.dpiOverride === 'number' ? data.dpiOverride : null,
     sensitivityOverride: data.sensitivityOverride
-      ? normalizeSensitivity(data.sensitivityOverride, BASE_SENSITIVITY)
+      ? normalizeSensitivity(data.sensitivityOverride, FALLBACK_SENSITIVITY)
       : null,
     notes: String(data.notes ?? ''),
     isActive: data.isActive !== false,
@@ -572,7 +384,6 @@ export async function upsertDeviceOverride(
       manufacturer: input.manufacturer,
       model: input.model,
       ramCategory: input.ramCategory,
-      presetId: input.presetId ?? null,
       dpiOverride: input.dpiOverride ?? null,
       sensitivityOverride: input.sensitivityOverride ?? null,
       notes: input.notes,
@@ -694,28 +505,63 @@ export async function deleteProduct(id: string): Promise<void> {
 /* Recommendation engine                                               */
 /* ------------------------------------------------------------------ */
 
-const CATEGORY_BY_RAM_GB: Record<number, PresetCategory> = {
-  2: 'Low-End',
-  3: 'Low-End',
-  4: 'Mid-Range',
-  6: 'Mid-Range',
-  8: 'High-End',
-  12: 'Pro',
+/** General sensitivity by RAM category. */
+const GENERAL_BY_RAM: Record<string, number> = {
+  '2GB': 195,
+  '3GB': 190,
+  '4GB': 188,
+  '6GB': 185,
+  '8GB': 185,
+  '12GB': 182,
 };
 
-function categoryForRam(ramGb: number): PresetCategory {
-  if (CATEGORY_BY_RAM_GB[ramGb]) return CATEGORY_BY_RAM_GB[ramGb]!;
-  if (ramGb <= 2) return 'Low-End';
-  if (ramGb <= 4) return 'Mid-Range';
-  if (ramGb <= 8) return 'High-End';
-  return 'Pro';
+/**
+ * Derives stable, distinct scope values within the admin-configured range for a
+ * RAM category. Deterministic so every client with the same RAM category sees
+ * the same recommendation without storing individual presets.
+ */
+function scopeValuesForRam(ramCategory: string, range: RandomRange): Pick<
+  Sensitivity,
+  'redDot' | 'scope2x' | 'scope4x' | 'sniper' | 'freeLook'
+> {
+  const keys = ['redDot', 'scope2x', 'scope4x', 'sniper', 'freeLook'] as const;
+  const min = Math.max(SENSITIVITY_MIN, Math.min(range.min, range.max));
+  const max = Math.min(SENSITIVITY_MAX, Math.max(range.min, range.max));
+  const span = max - min + 1;
+
+  // FNV-1a hash → small LCGPRNG keyed on the RAM category.
+  let hash = 2166136261;
+  for (let i = 0; i < ramCategory.length; i += 1) {
+    hash ^= ramCategory.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  let state = hash >>> 0;
+  const next = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state;
+  };
+
+  const pool = Array.from({ length: span }, (_, i) => min + i);
+  const values: number[] = [];
+  for (let i = 0; i < keys.length; i += 1) {
+    const index = next() % pool.length;
+    values.push(span >= keys.length ? pool.splice(index, 1)[0]! : pool[index]!);
+  }
+
+  return {
+    redDot: values[0]!,
+    scope2x: values[1]!,
+    scope4x: values[2]!,
+    sniper: values[3]!,
+    freeLook: values[4]!,
+  };
 }
 
 /**
  * Builds the complete recommendation for a device:
  *   1. identify the RAM category (or the nearest configured one)
  *   2. apply any admin device-specific override
- *   3. pick the matching active preset values
+ *   3. derive sensitivity values from the admin-controlled random range
  */
 export async function buildRecommendation(device: DeviceInput): Promise<{
   recommendation: Recommendation;
@@ -723,10 +569,9 @@ export async function buildRecommendation(device: DeviceInput): Promise<{
 }> {
   const settings = await getAppSettings();
   const ramGb = Math.max(1, Math.round(asNumber(device.ramGb, 4)));
-  const [ramCategories, deviceOverrides, presets] = await Promise.all([
+  const [ramCategories, deviceOverrides] = await Promise.all([
     listRamCategories(false),
     listDeviceOverrides(),
-    listPresets(false),
   ]);
 
   const deviceKey = normalizeDeviceKey(device);
@@ -738,28 +583,20 @@ export async function buildRecommendation(device: DeviceInput): Promise<{
   const effectiveRamGb = override ? Math.max(1, ramCategoryToGb(override.ramCategory) ?? ramGb) : ramGb;
   const match = nearestCategory(effectiveRamGb, ramCategories);
   const ramCategory = override?.ramCategory || match.category?.ramCategory || ramCategoryForGb(effectiveRamGb);
-  const category = categoryForRam(effectiveRamGb);
-
-  // Choose the preset for this category + RAM; fall back to any preset for the RAM.
-  const preset =
-    presets.find((p) => p.category === category && p.ramCategory === ramCategory) ??
-    presets.find((p) => p.ramCategory === ramCategory) ??
-    presets.find((p) => p.category === category) ??
-    null;
+  const derived = scopeValuesForRam(ramCategory, settings.sensitivityRange);
 
   const dpi =
     override?.dpiOverride ??
     match.category?.dpi ??
-    preset?.dpi ??
     450;
 
   const sensitivity: Sensitivity = {
-    general: override?.sensitivityOverride?.general ?? preset?.sensitivity.general ?? 185,
-    redDot: override?.sensitivityOverride?.redDot ?? preset?.sensitivity.redDot ?? 178,
-    scope2x: override?.sensitivityOverride?.scope2x ?? preset?.sensitivity.scope2x ?? 183,
-    scope4x: override?.sensitivityOverride?.scope4x ?? preset?.sensitivity.scope4x ?? 172,
-    sniper: override?.sensitivityOverride?.sniper ?? preset?.sensitivity.sniper ?? 176,
-    freeLook: override?.sensitivityOverride?.freeLook ?? preset?.sensitivity.freeLook ?? 186,
+    general: override?.sensitivityOverride?.general ?? GENERAL_BY_RAM[ramCategory] ?? 185,
+    redDot: override?.sensitivityOverride?.redDot ?? derived.redDot,
+    scope2x: override?.sensitivityOverride?.scope2x ?? derived.scope2x,
+    scope4x: override?.sensitivityOverride?.scope4x ?? derived.scope4x,
+    sniper: override?.sensitivityOverride?.sniper ?? derived.sniper,
+    freeLook: override?.sensitivityOverride?.freeLook ?? derived.freeLook,
   };
 
   const estimated = match.estimated && !override;
@@ -771,11 +608,9 @@ export async function buildRecommendation(device: DeviceInput): Promise<{
 
   return {
     recommendation: {
-      category,
       ramCategory,
       dpi,
       sensitivity,
-      preset,
       deviceOverride: override,
       estimated,
       estimatedLabel: estimated ? `Estimated match · ${ramCategory}` : null,

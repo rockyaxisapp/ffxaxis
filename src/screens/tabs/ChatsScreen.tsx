@@ -160,7 +160,18 @@ export default function ChatsScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScreenHeader title="Chats" subtitle="Private and group conversations" />
+      <ScreenHeader
+        title="Chats"
+        subtitle="Private and group conversations"
+        leadingIcon="chatbubbles-outline"
+        showSignOut={false}
+        brandedHeader
+        brandedAction={{
+          icon: 'create-outline',
+          onPress: () => navigation.navigate('NewChat'),
+          accessibilityLabel: 'New message',
+        }}
+      />
 
       <View style={styles.toolbar}>
         <View style={styles.searchBox}>
@@ -176,13 +187,6 @@ export default function ChatsScreen() {
             <Ionicons name="close-circle" size={18} color={colors.textMuted} onPress={() => setSearch('')} />
           ) : null}
         </View>
-        <Pressable
-          onPress={() => navigation.navigate('NewChat')}
-          style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.7 }]}
-          accessibilityLabel="New message"
-        >
-          <Ionicons name="create-outline" size={21} color={colors.primaryBright} />
-        </Pressable>
         <Pressable
           onPress={() => navigation.navigate('NewGroup')}
           style={({ pressed }) => [styles.toolBtn, styles.toolBtnAccent, pressed && { opacity: 0.7 }]}
@@ -302,10 +306,7 @@ export default function ChatsScreen() {
 
                     <View style={styles.rowBottom}>
                       <Text style={styles.rowPreview} numberOfLines={1}>
-                        {last && last.type !== 'text' ? '' : ''}
-                        {last && conversation.type === 'group' && last.senderName
-                          ? `${last.senderName}: `
-                          : ''}
+                        {last && conversation.type === 'group' && last.senderName ? `${last.senderName}: ` : ''}
                         {preview}
                       </Text>
                       <View style={styles.rowMeta}>

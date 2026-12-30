@@ -207,6 +207,8 @@ export const UpdateProfileSchema = z
       .optional(),
     /** Device name auto-filled from the app (read-only in the UI). */
     deviceName: z.string().trim().max(120).optional(),
+    /** Free Fire custom HUD code shown on the profile (optional). */
+    customHud: z.string().trim().max(120).optional(),
   })
   .strict()
   .refine((input) => Object.values(input).some((value) => value !== undefined), {

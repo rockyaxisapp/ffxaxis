@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,11 +31,13 @@ import { colors, font, radius, spacing } from '../theme/tokens';
 import type { AuthStackParamList } from '../navigation/types';
 
 type Nav = NativeStackNavigationProp<AuthStackParamList, 'Register'>;
+type Route = RouteProp<AuthStackParamList, 'Register'>;
 
 const GOOGLE_G = require('../../assets/images/google-g.png');
 
 export default function RegisterScreen() {
   const navigation = useNavigation<Nav>();
+  const route = useRoute<Route>();
   const { register, signInWithGoogleForRegister, completeGoogleRegistration } = useAuth();
   const { width, height, artUnitY, box } = useDesignScale();
 
@@ -55,6 +57,18 @@ export default function RegisterScreen() {
 
   // Mode: email registration or a registration started with Google (prefilled form)
   const [googlePrefill, setGooglePrefill] = useState<GooglePrefill | null>(null);
+
+  // When navigated from the Login screen with a new Google account, prefill the
+  // form from the route params (email prefilled, no password fields needed).
+  useEffect(() => {
+    const prefill = route.params?.googlePrefill;
+    if (!prefill) return;
+    setGooglePrefill(prefill);
+    setRealName((current) => current || prefill.displayName || '');
+    setEmail((current) => current || prefill.email || '');
+    if (prefill.photoUrl) setProfileImageUrl((current) => current || prefill.photoUrl);
+    setErrors({ form: 'Google account connected — complete the form to finish.' });
+  }, [route.params?.googlePrefill]);
 
   // Personal information
   const [realName, setRealName] = useState('');

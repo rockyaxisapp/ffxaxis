@@ -39,6 +39,24 @@ export async function registerForPushNotifications(): Promise<string | null> {
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#38B6FF',
       });
+      await Notifications.setNotificationChannelAsync('matches', {
+        name: 'Match alerts',
+        importance: 4,
+        vibrationPattern: [0, 220, 180, 220],
+        lightColor: '#38B6FF',
+      });
+      await Notifications.setNotificationChannelAsync('chats', {
+        name: 'Chat messages',
+        importance: 4,
+        vibrationPattern: [0, 180, 120, 180],
+        lightColor: '#38B6FF',
+      });
+      await Notifications.setNotificationChannelAsync('calls', {
+        name: 'Calls',
+        importance: 4,
+        vibrationPattern: [0, 400, 200, 400],
+        lightColor: '#2FE08C',
+      });
     }
 
     if (!Device.isDevice) {

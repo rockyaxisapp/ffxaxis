@@ -68,6 +68,40 @@ or commit them.
 4. Configure Android OAuth fingerprints and the Google Web client ID for native
    Google sign-in. Expo Go does not support the native Google Sign-In module;
    use an Android development build.
+5. Deploy the composite Firestore indexes (required for fast feed, comment and
+   search queries) from `backend/firestore.indexes.json`:
+
+   ```powershell
+   firebase deploy --only firestore:indexes --project rockyaxisapp-ff
+   ```
+
+6. Backfill existing `feedPosts` documents once so they get a category, post
+   type, `isPrivate` flag, search tokens, and no legacy 24-hour expiry. The
+   script only fills in or normalises fields, so it is safe to re-run:
+
+   ```powershell
+   cd backend
+   node --env-file=.env node_modules/tsx/dist/cli.mjs src/scripts/backfill_feed_posts.ts
+   ```
+
+## Account deletion
+
+- In-app: **App Settings → Account settings → Delete account** (email accounts re-enter
+their password; Google accounts confirm a fresh Google sign-in). Calls `DELETE /api/me/account`.
+- External web mechanism (Google Play requirement): the admin panel hosts a public
+page at `/account-deletion` that calls `POST /api/auth/account-deletion-request`
+with email + password. Publish that URL in the Play Store listing.
+- Deletion is idempotent/retryable; it removes the Firebase Auth user, profile, team
+membership (transferring leadership), match registrations, chat/feed/community data,
+notifications, device tokens, private location and Cloudinary media, then revokes all sessions.
+- Admins: Admin Console → **Users & Deletion** (`/users`) to search, inspect, delete and track status.
+
+## App icon
+
+The Android launcher icon and Expo icon are generated from `app-icon.jpeg` by
+`scripts/generate_icons.ps1` (iOS/Expo `assets/icon.png`, Android legacy + round
+mipmaps, adaptive foreground/background/monochrome). Re-run it and rebuild after
+changing the source image.
 
 ## Production
 

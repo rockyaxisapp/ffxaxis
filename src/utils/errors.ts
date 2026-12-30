@@ -54,9 +54,17 @@ export function friendlyAuthError(err: unknown): string {
       return 'You do not have permission to perform this action.';
     case 'unavailable':
       return 'Service temporarily unavailable. Please try again.';
+    case 'internal_error':
+      return 'The server is busy right now. Please try again in a moment.';
     default:
-      if (err instanceof Error && err.message && !/^Firebase|^\[/.test(err.message)) {
-        return err.message;
+      if (typeof err === 'object' && err !== null && 'message' in err) {
+        const msg = String((err as { message: unknown }).message ?? '');
+        if (/RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+          return 'Server is busy right now. Please try again shortly.';
+        }
+        if (err instanceof Error && msg && !/^Firebase|^\[/.test(msg)) {
+          return msg;
+        }
       }
       return 'Something went wrong. Please try again.';
   }

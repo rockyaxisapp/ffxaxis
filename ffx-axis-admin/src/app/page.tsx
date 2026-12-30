@@ -48,7 +48,6 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
             <StatCard label="Registered users" value={data.totalUsers} />
             <StatCard label="Devices" value={data.totalDevices} hint="Detected device profiles" />
-            <StatCard label="Published presets" value={data.publishedPresets} hint={`${data.totalPresets} total`} />
             <StatCard label="Free products" value={data.freeProducts} />
             <StatCard label="Premium products" value={data.premiumProducts} />
           </div>

@@ -198,6 +198,11 @@ export async function getPublicPlayerProfile(uid: string): Promise<PublicPlayerP
   return response.player;
 }
 
+/** Public profile + joined team summary + match participation counts. */
+export async function getPublicProfileBundle(uid: string): Promise<import('../types/user').PublicProfileBundle> {
+  return apiRequest<import('../types/user').PublicProfileBundle>(`/api/players/${encodeURIComponent(uid)}`);
+}
+
 /** Stores a push token on the authenticated profile through the backend. */
 export async function addDeviceToken(token: string): Promise<void> {
   await apiRequest<{ saved: boolean }>('/api/me/device-token', {

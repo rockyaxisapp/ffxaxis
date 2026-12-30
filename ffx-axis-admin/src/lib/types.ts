@@ -1,33 +1,11 @@
-export type PresetCategory = 'Default' | 'Low-End' | 'Mid-Range' | 'High-End' | 'Pro';
-
-export const PRESET_CATEGORIES: PresetCategory[] = [
-  'Default',
-  'Low-End',
-  'Mid-Range',
-  'High-End',
-  'Pro',
-];
-
-export interface Sensitivity {
+export type Sensitivity = {
   general: number;
   redDot: number;
   scope2x: number;
   scope4x: number;
   sniper: number;
   freeLook: number;
-}
-
-export interface SensitivityPreset {
-  id: string;
-  name: string;
-  category: PresetCategory;
-  ramCategory: string;
-  dpi: number;
-  sensitivity: Sensitivity;
-  isActive: boolean;
-  version: number;
-  randomRange: { min: number; max: number };
-}
+};
 
 export interface RamCategory {
   id: string;
@@ -45,7 +23,6 @@ export interface DeviceOverride {
   manufacturer: string;
   model: string;
   ramCategory: string;
-  presetId: string | null;
   dpiOverride: number | null;
   sensitivityOverride: Sensitivity | null;
   notes: string;
@@ -104,8 +81,6 @@ export interface AdminActivity {
 export interface Overview {
   totalUsers: number;
   totalDevices: number;
-  publishedPresets: number;
-  totalPresets: number;
   freeProducts: number;
   premiumProducts: number;
   totalProducts: number;
@@ -118,4 +93,92 @@ export interface Profile {
   email: string;
   role: string;
   [key: string]: unknown;
+}
+
+/* ------------------------------------------------------------------ */
+/* Esports Teams                                                       */
+/* ------------------------------------------------------------------ */
+
+export interface EsportsPlayer {
+  uid: string;
+  username: string;
+  realName: string;
+  ign: string;
+  gameUid: string;
+  avatar: string;
+}
+
+export interface EsportsCategory {
+  id: string;
+  name: string;
+  description: string;
+  order: number;
+  teamLimit: number | null;
+  rankingEnabled: boolean;
+  rankingLimit: number | null;
+  createEligible: boolean;
+  isActive: boolean;
+  archived: boolean;
+  teamCount?: number;
+}
+
+export interface EsportsTeamMember extends EsportsPlayer {
+  role: 'leader' | 'member';
+  joinedAt: string | null;
+}
+
+export interface EsportsTeam {
+  id: string;
+  name: string;
+  bio: string;
+  teamIdCode: string;
+  categoryId: string;
+  categoryName: string;
+  ranking: number | null;
+  status: 'active' | 'suspended' | 'banned' | 'deleted';
+  creatorUid: string;
+  leaderUid: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  deletedAt: string | null;
+  leader: EsportsPlayer | null;
+  members: EsportsTeamMember[];
+  memberCount: number;
+}
+
+export interface EsportsDashboard {
+  totalTeams: number;
+  byCategory: { id: string; name: string; count: number }[];
+  activeMembers: number;
+  pendingInvitations: number;
+  suspended: number;
+  banned: number;
+}
+
+export interface EsportsHistoryEntry {
+  id: string;
+  teamId: string;
+  previousCategoryId: string;
+  previousCategoryName: string;
+  newCategoryId: string;
+  newCategoryName: string;
+  previousRanking: number | null;
+  newRanking: number | null;
+  adminId: string;
+  adminEmail: string;
+  reason: string;
+  createdAt: string | null;
+}
+
+export interface EsportsAuditLog {
+  id: string;
+  adminId: string;
+  adminEmail: string;
+  action: string;
+  teamId: string | null;
+  targetId: string | null;
+  previousState: unknown;
+  newState: unknown;
+  reason: string;
+  createdAt: string | null;
 }

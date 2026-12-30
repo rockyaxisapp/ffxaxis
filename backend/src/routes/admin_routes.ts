@@ -9,9 +9,6 @@ import { requireAdmin, requireSession } from '../middleware/auth.js';
 import {
   AppSettingsPatchSchema,
   DeviceOverrideInputSchema,
-  GeneratePresetSchema,
-  PresetInputSchema,
-  PresetPatchSchema,
   ProductInputSchema,
   ProductPatchSchema,
   RamCategoryInputSchema,
@@ -19,23 +16,18 @@ import {
 } from '../schemas/sensi_schemas.js';
 import {
   logAdminActivity,
-  createPreset,
   createProduct,
   createRamCategory,
   deleteDeviceOverride,
-  deletePreset,
   deleteProduct,
   deleteRamCategory,
-  generatePreset,
   getAppSettings,
   getProduct,
   listAdminActivity,
   listDeviceOverrides,
-  listPresets,
   listProducts,
   listRamCategories,
   updateAppSettings,
-  updatePreset,
   updateProduct,
   updateRamCategory,
   upsertDeviceOverride,
@@ -102,10 +94,9 @@ adminRouter.get(
   '/overview',
   asyncHandler(async (_req, res) => {
     const db = firestore();
-    const [users, ramCategories, presets, products, devices, activity] = await Promise.all([
+    const [users, ramCategories, products, devices, activity] = await Promise.all([
       db.collection('users').count().get(),
       listRamCategories(true),
-      listPresets(true),
       listProducts(true),
       countDevices().catch(() => 0),
       listAdminActivity(20),
@@ -116,8 +107,6 @@ adminRouter.get(
       data: {
         totalUsers: users.data().count,
         totalDevices: devices,
-        publishedPresets: presets.filter((p) => p.isActive).length,
-        totalPresets: presets.length,
         freeProducts: products.filter((p) => p.tier === 'free' && p.isPublished).length,
         premiumProducts: products.filter((p) => p.tier === 'premium' && p.isPublished).length,
         totalProducts: products.length,
@@ -168,78 +157,6 @@ adminRouter.delete(
   asyncHandler(async (req, res) => {
     await deleteRamCategory(req.params.ramCategory!);
     await logAdminActivity(actor(req), 'ram_category.delete', req.params.ramCategory!);
-    res.json({ ok: true, data: { deleted: true } });
-  }),
-);
-
-/* ---------------------------------------------------------------- */
-/* Sensitivity presets                                               */
-/* ---------------------------------------------------------------- */
-
-adminRouter.get(
-  '/presets',
-  asyncHandler(async (_req, res) => {
-    res.json({ ok: true, data: { presets: await listPresets(true) } });
-  }),
-);
-
-adminRouter.post(
-  '/presets',
-  asyncHandler(async (req, res) => {
-    const input = PresetInputSchema.parse(req.body);
-    const created = await createPreset(input);
-    await logAdminActivity(actor(req), 'preset.create', created.id, { name: created.name });
-    res.status(201).json({ ok: true, data: { preset: created } });
-  }),
-);
-
-/** Generates randomized scope values within the configured range and saves a draft. */
-adminRouter.post(
-  '/presets/generate',
-  asyncHandler(async (req, res) => {
-    const input = GeneratePresetSchema.parse(req.body);
-    const preset = await generatePreset(input);
-    await logAdminActivity(actor(req), 'preset.generate', preset.id, {
-      name: preset.name,
-      sensitivity: preset.sensitivity,
-    });
-    res.status(201).json({ ok: true, data: { preset } });
-  }),
-);
-
-adminRouter.patch(
-  '/presets/:id',
-  asyncHandler(async (req, res) => {
-    const patch = PresetPatchSchema.parse(req.body);
-    const updated = await updatePreset(req.params.id!, patch);
-    await logAdminActivity(actor(req), 'preset.update', updated.id, { ...patch });
-    res.json({ ok: true, data: { preset: updated } });
-  }),
-);
-
-adminRouter.post(
-  '/presets/:id/publish',
-  asyncHandler(async (req, res) => {
-    const updated = await updatePreset(req.params.id!, { isActive: true });
-    await logAdminActivity(actor(req), 'preset.publish', updated.id);
-    res.json({ ok: true, data: { preset: updated } });
-  }),
-);
-
-adminRouter.post(
-  '/presets/:id/unpublish',
-  asyncHandler(async (req, res) => {
-    const updated = await updatePreset(req.params.id!, { isActive: false });
-    await logAdminActivity(actor(req), 'preset.unpublish', updated.id);
-    res.json({ ok: true, data: { preset: updated } });
-  }),
-);
-
-adminRouter.delete(
-  '/presets/:id',
-  asyncHandler(async (req, res) => {
-    await deletePreset(req.params.id!);
-    await logAdminActivity(actor(req), 'preset.delete', req.params.id!);
     res.json({ ok: true, data: { deleted: true } });
   }),
 );

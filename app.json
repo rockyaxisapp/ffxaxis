@@ -12,7 +12,19 @@
       "expo-font",
       "expo-secure-store",
       "expo-status-bar",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#05070D",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "dark": {
+            "backgroundColor": "#05070D",
+            "image": "./assets/splash-icon.png"
+          }
+        }
+      ],
       "expo-image-picker",
       [
         "expo-location",

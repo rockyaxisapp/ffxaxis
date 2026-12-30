@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { FieldPath, Timestamp } from 'firebase-admin/firestore';
+import { Timestamp, type Query } from 'firebase-admin/firestore';
 import { z } from 'zod';
 
 import { ApiError } from '../lib/errors.js';
@@ -86,6 +86,7 @@ function encodeCursor(cursor: NearbyCursor): string {
 function timestampVersion(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
   if (value instanceof Date) return value.getTime();
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
     const parsed = Date.parse(value);
     return Number.isFinite(parsed) ? parsed : 0;
@@ -178,9 +179,10 @@ export async function findNearbyPlayers(
   }
 
   const bounds = getNearbyBounds(origin.latitude, origin.longitude);
-  let boxIndex = cursor?.boxIndex ?? 0;
-  let afterId = cursor?.afterId ?? null;
-  let afterVersion = cursor?.afterVersion ?? null;
+  let boxIndex = cursor ? cursor.boxIndex : 0;
+  let afterId: string | null = cursor?.afterId ?? null;
+  let afterVersion: number | null = cursor?.afterVersion ?? null;
+  if (!Number.isFinite(boxIndex) || boxIndex < 0) throw cursorError();
   if (boxIndex >= bounds.length) throw cursorError();
 
   let players: NearbyPlayerResult[] = [];
@@ -189,25 +191,33 @@ export async function findNearbyPlayers(
   while (boxIndex < bounds.length && players.length < PAGE_SIZE) {
     const box = bounds[boxIndex];
     if (!box) break;
-    let query = locations
+    const boxStartBox = boxIndex;
+    const boxStartAfterId = afterId;
+    const boxStartAfterVersion = afterVersion;
+
+    // Composite index [latitude ASC, __name__ ASC] (see firestore.indexes.json) supports a
+    // range filter + deterministic ordering/pagination without scanning the collection.
+    let query: Query = locations
       .where('latitude', '>=', box.minLatitude)
       .where('latitude', '<=', box.maxLatitude)
-      .where('longitude', '>=', box.minLongitude)
-      .where('longitude', '<=', box.maxLongitude)
       .orderBy('latitude')
-      .orderBy('longitude')
-      .orderBy(FieldPath.documentId());
+      .orderBy('__name__');
 
     if (afterId) {
       const afterSnapshot = await locations.doc(afterId).get();
       if (!afterSnapshot.exists || timestampVersion(afterSnapshot.get('updatedAt')) !== afterVersion) {
         throw cursorError('Nearby results changed. Start a new nearby search');
       }
-      query = query.startAfter(afterSnapshot);
+      const afterLatitude = readCoordinates(afterSnapshot.data() ?? {})?.latitude;
+      if (afterLatitude === undefined) {
+        throw cursorError('Nearby results changed. Start a new nearby search');
+      }
+      // Keyset pagination: resume after the exact (latitude, doc id) of the previous page.
+      query = query.startAfter(afterLatitude, afterId);
     }
 
     const snapshot = await query.limit(CANDIDATE_SCAN_SIZE).get();
-    if (snapshot.empty) {
+    if (!snapshot || snapshot.empty) {
       boxIndex += 1;
       afterId = null;
       afterVersion = null;
@@ -219,6 +229,7 @@ export async function findNearbyPlayers(
       if (doc.id === viewerUid) continue;
       const candidate = readCoordinates(doc.data());
       if (!candidate) continue;
+      if (candidate.longitude < box.minLongitude || candidate.longitude > box.maxLongitude) continue;
       const distance = calculateDistanceKm(origin.latitude, origin.longitude, candidate.latitude, candidate.longitude);
       if (distance <= SEARCH_RADIUS_KM) distanceByUid.set(doc.id, distance);
     }
@@ -262,8 +273,20 @@ export async function findNearbyPlayers(
       boxIndex += 1;
       afterId = null;
       afterVersion = null;
+    } else if (
+      processedCount === 0 &&
+      boxIndex === boxStartBox &&
+      afterId === boxStartAfterId &&
+      afterVersion === boxStartAfterVersion
+    ) {
+      // Defensive: never loop forever on a stalled cursor or a saturated scan window.
+      boxIndex += 1;
+      afterId = null;
+      afterVersion = null;
     }
   }
+
+  players.sort((a, b) => a.distanceKm - b.distanceKm);
 
   return {
     players,

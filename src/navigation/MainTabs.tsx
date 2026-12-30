@@ -2,10 +2,11 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import DeviceSpecsScreen from '../screens/tabs/DeviceSpecsScreen';
+import HomeScreen from '../screens/tabs/HomeScreen';
 import SensiScreen from '../screens/tabs/SensiScreen';
 import CommunityScreen from '../screens/tabs/CommunityScreen';
 import ChatsScreen from '../screens/tabs/ChatsScreen';
+import PostsFeedScreen from '../screens/PostsFeedScreen';
 import AdvancedScreen from '../screens/tabs/AdvancedScreen';
 import { colors, spacing, typography } from '../theme/tokens';
 import type { MainTabParamList } from './types';
@@ -18,10 +19,11 @@ const TAB_META: Record<
   keyof MainTabParamList,
   { label: string; icon: IoniconName; iconActive: IoniconName }
 > = {
-  DeviceSpecs: { label: 'Device', icon: 'phone-portrait-outline', iconActive: 'phone-portrait' },
+  DeviceSpecs: { label: 'Home', icon: 'home-outline', iconActive: 'home' },
   Store: { label: 'Sensi', icon: 'game-controller-outline', iconActive: 'game-controller' },
   Community: { label: 'Notice', icon: 'megaphone-outline', iconActive: 'megaphone' },
   Chats: { label: 'Chats', icon: 'chatbubbles-outline', iconActive: 'chatbubbles' },
+  GamingPosts: { label: 'Posts', icon: 'game-controller-outline', iconActive: 'game-controller' },
   Advanced: { label: 'Advanced', icon: 'grid-outline', iconActive: 'grid' },
 };
 
@@ -48,7 +50,7 @@ function TabIcon({
   );
 }
 
-/** The five fixed main sections — this navigation never changes. */
+/** The six fixed main sections — this navigation never changes. */
 export function MainTabs() {
   return (
     <Tab.Navigator
@@ -64,10 +66,11 @@ export function MainTabs() {
         sceneStyle: { backgroundColor: 'transparent' },
       })}
     >
-      <Tab.Screen name="DeviceSpecs" component={DeviceSpecsScreen} />
+      <Tab.Screen name="DeviceSpecs" component={HomeScreen} />
       <Tab.Screen name="Store" component={SensiScreen} />
       <Tab.Screen name="Community" component={CommunityScreen} />
       <Tab.Screen name="Chats" component={ChatsScreen} />
+      <Tab.Screen name="GamingPosts" component={PostsFeedScreen} />
       <Tab.Screen name="Advanced" component={AdvancedScreen} />
     </Tab.Navigator>
   );

@@ -1,15 +1,5 @@
 import type { DetectedDevice } from '../services/deviceInfo';
 
-export type PresetCategory = 'Default' | 'Low-End' | 'Mid-Range' | 'High-End' | 'Pro';
-
-export const PRESET_CATEGORIES: PresetCategory[] = [
-  'Default',
-  'Low-End',
-  'Mid-Range',
-  'High-End',
-  'Pro',
-];
-
 export interface Sensitivity {
   general: number;
   redDot: number;
@@ -17,18 +7,6 @@ export interface Sensitivity {
   scope4x: number;
   sniper: number;
   freeLook: number;
-}
-
-export interface SensitivityPreset {
-  id: string;
-  name: string;
-  category: PresetCategory;
-  ramCategory: string;
-  dpi: number;
-  sensitivity: Sensitivity;
-  isActive: boolean;
-  version: number;
-  randomRange: { min: number; max: number };
 }
 
 export interface RamCategory {
@@ -68,11 +46,9 @@ export interface SensiSettings {
 }
 
 export interface Recommendation {
-  category: PresetCategory;
   ramCategory: string;
   dpi: number;
   sensitivity: Sensitivity;
-  preset: SensitivityPreset | null;
   estimated: boolean;
   estimatedLabel: string | null;
   explanation: string;
@@ -80,7 +56,6 @@ export interface Recommendation {
 
 export interface SensiCatalog {
   ramCategories: RamCategory[];
-  presets: SensitivityPreset[];
   settings: SensiSettings;
   products: StoreProduct[];
 }
@@ -89,8 +64,6 @@ export interface SensiState {
   device: DetectedDevice;
   catalog: SensiCatalog | null;
   recommendation: Recommendation | null;
-  /** Preset id the user is previewing (null = the recommended one). */
-  selectedPresetId: string | null;
   loading: boolean;
   error: string | null;
   offline: boolean;

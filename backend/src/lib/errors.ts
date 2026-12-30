@@ -66,6 +66,23 @@ export function errorHandler(
     return;
   }
 
+  // Firestore/Google Cloud quota or availability errors → clean 503 (never leak raw internals).
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  if (/RESOURCE_EXHAUSTED|Quota exceeded|quota exceeded/i.test(rawMessage)) {
+    res.status(503).json({
+      ok: false,
+      error: { code: 'service_busy', message: 'The server is busy right now. Please try again shortly.' },
+    });
+    return;
+  }
+  if (/DEADLINE_EXCEEDED|UNAVAILABLE|ETIMEDOUT/i.test(rawMessage)) {
+    res.status(503).json({
+      ok: false,
+      error: { code: 'unavailable', message: 'Service temporarily unavailable. Please try again.' },
+    });
+    return;
+  }
+
   console.error('[unhandled error]', err);
   res.status(500).json({
     ok: false,

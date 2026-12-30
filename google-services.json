@@ -12,15 +12,41 @@
           "package_name": "com.axis.ffx"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "766005147936-384vptk86p6ivlscqe4g4hoc3er0kagl.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.axis.ffx",
+            "certificate_hash": "981bcdf73666d294492ff22ee2bd26b89cfc9892"
+          }
+        },
+        {
+          "client_id": "766005147936-5lu5spo7cehflbca0ktg1galg90tp2hb.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.axis.ffx",
+            "certificate_hash": "bbb0bd51d657fcbdba6daf82dbeb7b20ee16aed5"
+          }
+        },
+        {
+          "client_id": "766005147936-ntfuc2obmhpo97ohdeajp78hoos655n5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDHSd-McJu0tJEgyTNtgnndXRc3l_L7H9M"
         }
       ],
       "services": {
-        "app_invite_service": {
-          "other_platform_oauth_client": []
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766005147936-ntfuc2obmhpo97ohdeajp78hoos655n5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

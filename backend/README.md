@@ -40,13 +40,10 @@ Service-account credentials and `JWT_SECRET` must remain server-side.
 
 | Method | Path | Access | Description |
 |---|---|---|---|
-| GET | `/api/sensi/catalog` | Session | RAM categories, published presets, settings, store products |
+| GET | `/api/sensi/catalog` | Session | RAM categories, settings, store products |
 | POST | `/api/sensi/recommendation` | Session | Device recommendation (DPI + sensitivity) for reported device info |
 | GET | `/api/sensi/products[/:id]` | Session | Published store products / detail |
 | GET/POST/PATCH/DELETE | `/api/admin/ram-categories[/:ramCategory]` | Admin | Manage RAM categories + DPI |
-| GET/POST/PATCH/DELETE | `/api/admin/presets[/:id]` | Admin | Manage sensitivity presets |
-| POST | `/api/admin/presets/generate` | Admin | Generate randomized draft preset (saved once) |
-| POST | `/api/admin/presets/:id/publish\|unpublish` | Admin | Publish / unpublish |
 | GET/PUT/DELETE | `/api/admin/device-overrides[/:deviceKey]` | Admin | Device-specific overrides |
 | GET/POST/PATCH/DELETE | `/api/admin/products[/:id]` | Admin | Manage store products |
 | POST | `/api/admin/uploads/image` | Admin | Upload image to Cloudinary |

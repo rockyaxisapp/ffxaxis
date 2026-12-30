@@ -74,7 +74,12 @@ export default function LoginScreen() {
     clearError('form');
     setGoogleLoading(true);
     try {
-      await signInWithGoogle();
+      const prefill = await signInWithGoogle();
+      if (prefill) {
+        // New Google account: finish the profile on the Register page (same page,
+        // email prefilled, password fields not needed).
+        navigation.navigate('Register', { googlePrefill: prefill });
+      }
     } catch (err) {
       setErrors({ form: err instanceof Error ? err.message : 'Google sign-in failed.' });
     } finally {

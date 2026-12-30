@@ -1,29 +1,19 @@
 /**
- * Seeds the Sensi module with the initial admin presets:
+ * Seeds the Sensi module with:
  *   - RAM categories + DPI recommendations (dpiRecommendations)
- *   - Default/Low-End/Mid-Range/High-End/Pro presets (sensitivityPresets)
  *   - global app settings (appSettings/global)
+ *   - product categories (productCategories)
  *
- * Randomized scope values are generated ONCE here (trusted backend) and saved,
- * so users always see consistent recommendations. Re-running the script only
- * fills missing documents and never overwrites admin edits.
+ * Sensitivity values are derived deterministically on the backend from the
+ * admin-controlled random range, so no preset documents are needed.
+ * Re-running the script only fills missing documents and never overwrites edits.
  *
  * Usage: node --env-file=.env node_modules/tsx/dist/cli.mjs src/scripts/seed_sensi.ts
  */
 import { FieldValue } from 'firebase-admin/firestore';
 
 import { firestore } from '../lib/firebase.js';
-import {
-  createPreset,
-  generateScopeValues,
-  getPreset,
-  listPresets,
-  listRamCategories,
-  createRamCategory,
-  type PresetCategory,
-  type Sensitivity,
-} from '../services/sensi_service.js';
-import { DEFAULT_RANGE } from '../services/sensi_service.js';
+import { listRamCategories, createRamCategory, DEFAULT_RANGE } from '../services/sensi_service.js';
 
 const RAM_SEED = [
   { ramCategory: '2GB', ramGb: 2, label: '2 GB', dpi: 400, order: 1 },
@@ -33,25 +23,6 @@ const RAM_SEED = [
   { ramCategory: '8GB', ramGb: 8, label: '8 GB', dpi: 480, order: 5 },
   { ramCategory: '12GB', ramGb: 12, label: '12 GB', dpi: 460, order: 6 },
 ] as const;
-
-/** General sensitivity by RAM category (from the product spec). */
-const GENERAL_BY_RAM: Record<string, number> = {
-  '2GB': 195,
-  '3GB': 190,
-  '4GB': 188,
-  '6GB': 185,
-  '8GB': 185,
-  '12GB': 182,
-};
-
-const CATEGORY_BY_RAM: Record<string, PresetCategory> = {
-  '2GB': 'Low-End',
-  '3GB': 'Low-End',
-  '4GB': 'Mid-Range',
-  '6GB': 'Mid-Range',
-  '8GB': 'High-End',
-  '12GB': 'Pro',
-};
 
 async function main() {
   const db = firestore();
@@ -79,51 +50,7 @@ async function main() {
     console.log(`RAM category ${seed.ramCategory} created (DPI ${seed.dpi})`);
   }
 
-  // 3. Presets: one per RAM category for its matching category, plus the
-  //    remaining categories with values tuned slightly per tier.
-  const existingPresets = await listPresets(true);
-  let created = 0;
-
-  for (const seed of RAM_SEED) {
-    const category = CATEGORY_BY_RAM[seed.ramCategory]!;
-    if (existingPresets.some((p) => p.ramCategory === seed.ramCategory && p.category === category)) {
-      continue;
-    }
-    const scope = generateScopeValues(DEFAULT_RANGE);
-    const sensitivity: Sensitivity = {
-      general: GENERAL_BY_RAM[seed.ramCategory] ?? 185,
-      ...scope,
-    };
-    await createPreset({
-      name: `${category} · ${seed.ramCategory}`,
-      category,
-      ramCategory: seed.ramCategory,
-      dpi: seed.dpi,
-      sensitivity,
-      isActive: true,
-      randomRange: DEFAULT_RANGE,
-    });
-    created += 1;
-    console.log(`Preset ${category} · ${seed.ramCategory} created`, sensitivity);
-  }
-
-  // 4. A standalone "Default" preset for 4GB so every category has an entry.
-  if (!existingPresets.some((p) => p.category === 'Default')) {
-    const scope = generateScopeValues(DEFAULT_RANGE);
-    await createPreset({
-      name: 'Default · 4GB',
-      category: 'Default',
-      ramCategory: '4GB',
-      dpi: 450,
-      sensitivity: { general: 188, ...scope },
-      isActive: true,
-      randomRange: DEFAULT_RANGE,
-    });
-    created += 1;
-    console.log('Preset Default · 4GB created');
-  }
-
-  // 5. Product categories (store filters)
+  // 3. Product categories (store filters)
   const categoriesRef = db.collection('productCategories');
   const names = [
     'Free sensitivity',
@@ -144,9 +71,7 @@ async function main() {
     }
   }
 
-  const finalPresets = await listPresets(true);
-  console.log(`\nDone. Created ${created} presets. Total presets: ${finalPresets.length}.`);
-  void getPreset;
+  console.log('\nDone seeding Sensi module.');
 }
 
 main().catch((err) => {

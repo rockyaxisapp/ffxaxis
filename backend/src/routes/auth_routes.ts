@@ -194,3 +194,44 @@ authRouter.post(
     res.json({ ok: true, data: { loggedOut: true } });
   }),
 );
+
+/**
+ * POST /api/auth/account-deletion-request
+ *
+ * External web account deletion mechanism (Google Play requirement): a user who
+ * cannot access the app can request permanent deletion from the hosted web page
+ * by verifying their email + password. No session is created; the credentials
+ * are verified against Firebase, then the same full deletion routine runs.
+ */
+authRouter.post(
+  '/account-deletion-request',
+  asyncHandler(async (req, res) => {
+    const { email, password } = LoginSchema.parse(req.body ?? {});
+    const normalizedEmail = email.trim().toLowerCase();
+    // Verify credentials without creating a session.
+    const { firebaseAuth: adminAuth } = await import('../lib/firebase.js');
+    const { getEnv } = await import('../lib/env.js');
+    const apiKey = getEnv().FIREBASE_WEB_API_KEY;
+    if (!apiKey) throw new ApiError(503, 'deletion_unavailable', 'Account deletion is temporarily unavailable');
+    const response = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail, password, returnSecureToken: true }),
+      },
+    );
+    const payload = (await response.json().catch(() => null)) as { localId?: string; error?: { message?: string } } | null;
+    if (!response.ok || !payload?.localId) {
+      throw new ApiError(401, 'invalid_credentials', 'Incorrect email or password');
+    }
+    const uid = payload.localId;
+    // Confirm the Auth record exists (avoid deleting an arbitrary uid).
+    await adminAuth().getUser(uid).catch(() => {
+      throw new ApiError(404, 'account_not_found', 'No account found for these credentials');
+    });
+    const { deleteUserAccountEverywhere } = await import('../services/account_service.js');
+    const result = await deleteUserAccountEverywhere(uid, { uid, email: normalizedEmail, role: 'user' }, 'Deleted via web account deletion page');
+    res.json({ ok: true, data: { deleted: true, removed: result.removed } });
+  }),
+);
