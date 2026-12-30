@@ -1,0 +1,88 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { allowedOrigins, getEnv } from './lib/env.js';
+import { errorHandler, notFoundHandler } from './lib/errors.js';
+import { authRouter } from './routes/auth_routes.js';
+import { userRouter } from './routes/user_routes.js';
+import { sensiRouter } from './routes/sensi_routes.js';
+import { adminRouter } from './routes/admin_routes.js';
+import { communityRouter } from './routes/community_routes.js';
+import { communityAdminRouter } from './routes/community_admin_routes.js';
+import { chatRouter } from './routes/chat_routes.js';
+import { chatAdminRouter } from './routes/chat_admin_routes.js';
+import { callRouter } from './routes/call_routes.js';
+import { teammateRouter } from './routes/teammate_routes.js';
+import { supportRouter } from './routes/support_routes.js';
+import { supportAdminRouter } from './routes/support_admin_routes.js';
+import { feedRouter } from './routes/feed_routes.js';
+/**
+ * Builds the Express application. Kept separate from the server entrypoint
+ * so tests can import the app without opening a port.
+ */
+export function createApp() {
+    const env = getEnv();
+    const app = express();
+    app.disable('x-powered-by');
+    app.set('trust proxy', 1); // correct client IPs behind Render / Vercel proxies
+    app.use(helmet());
+    const origins = allowedOrigins();
+    app.use(cors({
+        origin: origins === true ? true : origins,
+        methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+        allowedHeaders: ['Content-Type', 'Authorization'],
+    }));
+    app.use(express.json({ limit: '100kb' }));
+    // Global rate limit.
+    app.use(rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: env.RATE_LIMIT_MAX,
+        standardHeaders: 'draft-7',
+        legacyHeaders: false,
+        message: { ok: false, error: { code: 'rate_limited', message: 'Too many requests' } },
+    }));
+    // Stricter rate limit on auth endpoints.
+    const authLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: env.AUTH_RATE_LIMIT_MAX,
+        standardHeaders: 'draft-7',
+        legacyHeaders: false,
+        message: {
+            ok: false,
+            error: { code: 'rate_limited', message: 'Too many auth attempts. Try again later.' },
+        },
+    });
+    app.get('/api/health', (_req, res) => {
+        res.json({
+            ok: true,
+            data: { status: 'up', service: 'ffx-axis-backend', time: new Date().toISOString() },
+        });
+    });
+    // Local chat media storage (development fallback when Cloudinary is not configured).
+    const uploadsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
+    app.use('/uploads', (_req, res, next) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        next();
+    }, express.static(uploadsDir, { index: false, dotfiles: 'deny' }));
+    app.use('/api/auth', authLimiter, authRouter);
+    app.use('/api/sensi', sensiRouter);
+    app.use('/api/community', communityRouter);
+    app.use('/api/admin/community', communityAdminRouter);
+    app.use('/api/chats', chatRouter);
+    app.use('/api/calls', callRouter);
+    app.use('/api/teammates', teammateRouter);
+    app.use('/api/admin/chats', chatAdminRouter);
+    app.use('/api/support', supportRouter);
+    app.use('/api/feed', feedRouter);
+    app.use('/api/admin/support', supportAdminRouter);
+    app.use('/api/admin', adminRouter);
+    app.use('/api', userRouter);
+    app.use(notFoundHandler);
+    app.use(errorHandler);
+    return app;
+}
+//# sourceMappingURL=app.js.map
