@@ -41,6 +41,8 @@ export interface TeammateRequest {
   playStyle: TeammateInput['playStyle'];
   aboutMe: string;
   requirements: string;
+  /** Preferred gender of teammates the author wants to find (optional). */
+  preferredGender: string;
   createdAt: string;
   expiresAt: string;
 }
@@ -93,6 +95,7 @@ function mapTeammateRequest(id: string, data: Record<string, unknown>): Teammate
     playStyle: data.playStyle as TeammateRequest['playStyle'],
     aboutMe: String(data.aboutMe ?? ''),
     requirements: String(data.requirements ?? ''),
+    preferredGender: String(data.preferredGender ?? 'any'),
     createdAt: toIso(data.createdAt),
     expiresAt: toIso(data.expiresAt),
   };
@@ -122,7 +125,10 @@ function decodeCursor(value: string, scope: string) {
   throw new ApiError(400, 'invalid_teammate_cursor', 'Team request cursor is invalid');
 }
 
-function mapCreator(profile: NonNullable<Awaited<ReturnType<typeof getPublicPlayerProfile>>>): TeammateCreator {
+function mapCreator(
+  profile: NonNullable<Awaited<ReturnType<typeof getPublicPlayerProfile>>>,
+  genderOverride?: string,
+): TeammateCreator {
   return {
     uid: profile.uid,
     realName: profile.realName,
@@ -132,7 +138,7 @@ function mapCreator(profile: NonNullable<Awaited<ReturnType<typeof getPublicPlay
     gameUid: profile.gameUid,
     gameLevel: profile.gameLevel,
     gameRegion: profile.gameRegion,
-    gender: profile.gender,
+    gender: genderOverride && genderOverride.trim() ? genderOverride.trim() : profile.gender,
   };
 }
 
@@ -356,7 +362,8 @@ export async function createTeammateRequest(
 
     transaction.set(requestRef, {
       ...input,
-      creator: mapCreator(creatorProfile),
+      preferredGender: input.preferredGender ?? 'any',
+      creator: mapCreator(creatorProfile, input.gender),
       creatorSearchTokens: buildKeywords({
         username: creatorProfile.username,
         realName: creatorProfile.realName,
@@ -371,7 +378,8 @@ export async function createTeammateRequest(
 
   const data = {
     ...input,
-    creator: mapCreator(creatorProfile),
+    preferredGender: input.preferredGender ?? 'any',
+    creator: mapCreator(creatorProfile, input.gender),
     creatorSearchTokens: buildKeywords({
       username: creatorProfile.username,
       realName: creatorProfile.realName,

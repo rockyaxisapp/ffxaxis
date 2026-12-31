@@ -549,14 +549,16 @@ export async function updateUserProfile(
       const oldRef = prevUsername ? usernameRef(prevUsername) : null;
       const db = firestore();
       await db.runTransaction(async (transaction) => {
+        // Firestore requires ALL reads before ANY writes.
         const nextSnap = await transaction.get(newRef);
+        const oldSnap = oldRef ? await transaction.get(oldRef) : null;
         if (nextSnap.exists && nextSnap.data()?.uid !== uid) {
           throw new ApiError(409, 'username_taken', 'That username is already taken');
         }
+        // Writes (after all reads): reserve the new username, release the old, update the profile.
         transaction.set(newRef, { uid, username: nextUsername, createdAt: FieldValue.serverTimestamp() });
-        if (oldRef && prevUsername !== nextUsername) {
-          const oldSnap = await transaction.get(oldRef);
-          if (oldSnap.exists && oldSnap.data()?.uid === uid) transaction.delete(oldRef);
+        if (oldRef && oldSnap && oldSnap.exists && oldSnap.data()?.uid === uid) {
+          transaction.delete(oldRef);
         }
         transaction.update(ref, { ...patch, username: nextUsername });
       });

@@ -3,6 +3,8 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -880,6 +882,11 @@ export default function ConversationScreen() {
   return (
     <ChatBackground>
       <SafeAreaView style={styles.root} edges={['top']}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+        >
         <View style={styles.headerRow}>
         <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={styles.headerBtn}>
           <Ionicons name="arrow-back" size={22} color={colors.text} />
@@ -1103,6 +1110,7 @@ export default function ConversationScreen() {
           )}
         </View>
       )}
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </ChatBackground>
   );
@@ -1110,6 +1118,7 @@ export default function ConversationScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: 'transparent' },
+  flex: { flex: 1 },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',

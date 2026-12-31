@@ -33,8 +33,10 @@ import {
 import { colors, radius, spacing, typography } from '../theme/tokens';
 import type { MainStackParamList } from '../navigation/types';
 import {
+  TEAMMATE_GENDER_OPTIONS,
   TEAMMATE_PLAY_STYLE_OPTIONS,
   TEAMMATE_PLAYER_TYPE_OPTIONS,
+  TEAMMATE_PREFERRED_GENDER_OPTIONS,
   TEAMMATE_SLOT_OPTIONS,
   type CreateTeammateRequestInput,
   type TeammatePlayStyle,
@@ -42,6 +44,16 @@ import {
   type TeammateRequest,
   type TeammateSlot,
 } from '../types/teammate';
+
+/** Maps the profile's display gender (e.g. 'Male', 'Prefer not to say') to the enum value. */
+function normalizeProfileGender(value?: string | null): string {
+  const v = String(value ?? '').trim().toLowerCase();
+  if (v === 'male') return 'male';
+  if (v === 'female') return 'female';
+  if (v === 'other') return 'other';
+  if (v === 'prefer not to say' || v === 'prefer_not_to_say') return 'prefer_not_to_say';
+  return '';
+}
 
 type Nav = NativeStackNavigationProp<MainStackParamList, 'FindTeammates'>;
 
@@ -364,6 +376,10 @@ export default function FindTeammatesScreen() {
   const [playStyle, setPlayStyle] = useState<TeammatePlayStyle>('casual');
   const [aboutMe, setAboutMe] = useState('');
   const [requirements, setRequirements] = useState('');
+  /** Author's own gender: prefilled from the profile when set; editable if missing. */
+  const [gender, setGender] = useState<string>('');
+  /** Preferred gender of teammates the author wants to find (optional). */
+  const [preferredGender, setPreferredGender] = useState<string>('any');
   const [searchText, setSearchText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const feedRequestRef = useRef(0);
@@ -557,6 +573,9 @@ export default function FindTeammatesScreen() {
     setPlayStyle('casual');
     setAboutMe('');
     setRequirements('');
+    // Prefill own gender from the profile when it is set; otherwise let the user pick.
+    setGender(normalizeProfileGender(profile?.gender));
+    setPreferredGender('any');
     setFormOpen(true);
   };
 
@@ -567,6 +586,8 @@ export default function FindTeammatesScreen() {
     setPlayStyle(request.playStyle);
     setAboutMe(request.aboutMe);
     setRequirements(request.requirements);
+    setGender(normalizeProfileGender(request.creator?.gender));
+    setPreferredGender(request.preferredGender || 'any');
     setFormOpen(true);
   };
 
@@ -579,6 +600,8 @@ export default function FindTeammatesScreen() {
       playStyle,
       aboutMe: aboutMe.trim(),
       requirements: requirements.trim(),
+      ...(gender.trim() ? { gender: gender.trim() } : {}),
+      preferredGender: preferredGender || 'any',
     };
     try {
       if (editingId) {
@@ -922,6 +945,20 @@ export default function FindTeammatesScreen() {
                     options={TEAMMATE_PLAY_STYLE_OPTIONS}
                     value={playStyle}
                     onChange={setPlayStyle}
+                  />
+                  {/* Own gender: prefilled from the profile when set; selectable when missing. */}
+                  <ChoiceGroup
+                    label={gender ? 'Your gender' : 'Your gender (choose)'}
+                    options={TEAMMATE_GENDER_OPTIONS}
+                    value={(gender || 'prefer_not_to_say') as never}
+                    onChange={setGender}
+                  />
+                  {/* Preferred gender of teammates to find (optional). */}
+                  <ChoiceGroup
+                    label="Teammate gender (optional)"
+                    options={TEAMMATE_PREFERRED_GENDER_OPTIONS}
+                    value={preferredGender as never}
+                    onChange={setPreferredGender}
                   />
                   <View style={styles.requirementField}>
                     <View style={styles.requirementLabelRow}>

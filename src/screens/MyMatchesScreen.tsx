@@ -78,7 +78,16 @@ export default function MyMatchesScreen() {
       else setLoading(true);
       setError(null);
       try {
-        const data = await fetchMyMatches({ tab: nextTab, q: query.trim() || undefined });
+        const { cachedGet } = await import('../services/dataCache');
+        // Cache the My Matches page by tab/query for a short TTL: focus back-and-forth
+        // serves stale data instantly; pull-to-refresh forces a fresh fetch.
+        const key = `mymatches:${nextTab}:${query.trim()}`;
+        const result = await cachedGet(
+          key,
+          () => fetchMyMatches({ tab: nextTab, q: query.trim() || undefined }),
+          { ttlMs: 30_000, force: isRefresh },
+        );
+        const data = result.data;
         if (requestId !== requestRef.current) return;
         setEntries(data.entries);
         setTotal(data.total);

@@ -20,7 +20,7 @@ import { useToast } from '../esports/Toast';
 import { ApiClientError } from '../../services/apiClient';
 import { chatRealtime } from '../../services/chatRealtime';
 import { fetchMyTeam } from '../../services/esportsService';
-import { fetchCompetitionTypes, fetchMatches, fetchSavedMatchIds, registerTeamForMatch } from '../../services/matchesService';
+import { fetchCompetitionTypes, fetchMatches, fetchMyMatches, fetchSavedMatchIds, registerTeamForMatch } from '../../services/matchesService';
 import { colors, radius, spacing, typography } from '../../theme/tokens';
 import type { MainStackParamList } from '../../navigation/types';
 import type { CompetitionTypeInfo, MatchSummary } from '../../types/matches';
@@ -139,6 +139,8 @@ export function MatchBrowser({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [joiningId, setJoiningId] = useState<string | null>(null);
+  /** Match ids the user has joined (active registration) → Join button shows "Joined". */
+  const [joinedIds, setJoinedIds] = useState<Set<string>>(new Set());
   const [filters, setFilters] = useState<MatchFilters>(EMPTY_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [competitionTypes, setCompetitionTypes] = useState<CompetitionTypeInfo[]>([]);
@@ -224,10 +226,22 @@ export function MatchBrowser({
       else setLoading(true);
       setError(null);
       try {
-        const page = await fetchMatches(buildParams(status));
+        const { cachedGet } = await import('../../services/dataCache');
+        const params = buildParams(status);
+        const cacheKey = `matchlist:${classification}:${status}:${JSON.stringify(params)}`;
+        const [pageResult, joined] = await Promise.all([
+          // Cache match lists briefly so navigating back to the browser doesn't refetch.
+          cachedGet(cacheKey, () => fetchMatches(params), { ttlMs: 30_000, force: isRefresh }),
+          // Joined matches → the Join button shows "Joined" (active registrations).
+          fetchMyMatches({ tab: 'all' })
+            .then((res) => new Set(res.entries.filter((e) => e.registration && !['cancelled', 'rejected', 'disqualified'].includes(e.registration.status)).map((e) => e.match.id)))
+            .catch(() => new Set<string>()),
+        ]);
+        const page = pageResult.data;
         if (requestId !== requestRef.current) return;
         setMatches(page.matches);
         setNextCursor(page.nextCursor);
+        setJoinedIds(joined);
       } catch (err) {
         if (requestId !== requestRef.current) return;
         setMatches([]);
@@ -303,6 +317,8 @@ export function MatchBrowser({
     try {
       await registerTeamForMatch(match.id);
       showToast(match.registrationType === 'individual' ? 'Registered!' : 'Team registered!', 'checkmark-circle');
+      // Optimistically mark joined so the Join button switches to "Joined" immediately.
+      setJoinedIds((prev) => new Set(prev).add(match.id));
       await load(tab, true);
     } catch (err) {
       showToast(err instanceof ApiClientError ? err.message : err instanceof Error ? err.message : 'Could not join this match.', 'alert-circle');
@@ -615,6 +631,7 @@ export function MatchBrowser({
                 onJoin={!showSaved && tab === 'active' ? () => void join(match) : undefined}
                 onWatchLive={() => openWatchLive(match)}
                 joining={joiningId === match.id}
+                joined={joinedIds.has(match.id)}
               />
             ))}
             {nextCursor && !showSaved ? (

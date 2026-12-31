@@ -17,9 +17,26 @@ export const TEAMMATE_PLAY_STYLE_OPTIONS = [
   { value: 'team', label: 'Be a Team' },
 ] as const;
 
+export const TEAMMATE_GENDER_OPTIONS = [
+  { value: 'male', label: 'Male' },
+  { value: 'female', label: 'Female' },
+  { value: 'other', label: 'Other' },
+  { value: 'prefer_not_to_say', label: 'Prefer not to say' },
+] as const;
+
+export const TEAMMATE_PREFERRED_GENDER_OPTIONS = [
+  { value: 'any', label: 'Any' },
+  { value: 'male', label: 'Male' },
+  { value: 'female', label: 'Female' },
+  { value: 'other', label: 'Other' },
+  { value: 'prefer_not_to_say', label: 'Prefer not to say' },
+] as const;
+
 export type TeammateSlot = (typeof TEAMMATE_SLOT_OPTIONS)[number]['value'];
 export type TeammatePlayerType = (typeof TEAMMATE_PLAYER_TYPE_OPTIONS)[number]['value'];
 export type TeammatePlayStyle = (typeof TEAMMATE_PLAY_STYLE_OPTIONS)[number]['value'];
+export type TeammateGender = (typeof TEAMMATE_GENDER_OPTIONS)[number]['value'];
+export type TeammatePreferredGender = (typeof TEAMMATE_PREFERRED_GENDER_OPTIONS)[number]['value'];
 
 export interface TeammateCreator {
   uid: string;
@@ -41,6 +58,7 @@ export interface TeammateRequest {
   playStyle: TeammatePlayStyle;
   aboutMe: string;
   requirements: string;
+  preferredGender: string;
   createdAt: string;
   expiresAt: string;
 }
@@ -58,5 +76,10 @@ export interface MyTeammateRequestPage {
 
 export type CreateTeammateRequestInput = Omit<
   TeammateRequest,
-  'id' | 'creator' | 'createdAt' | 'expiresAt'
->;
+  'id' | 'creator' | 'createdAt' | 'expiresAt' | 'preferredGender'
+> & {
+  /** Optional: author's own gender (profile gender is used when omitted). */
+  gender?: string;
+  /** Optional: preferred gender of teammates. */
+  preferredGender?: string;
+};

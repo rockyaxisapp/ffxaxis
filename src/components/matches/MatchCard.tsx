@@ -95,12 +95,15 @@ export function MatchCard({
   onJoin,
   onWatchLive,
   joining,
+  joined,
 }: {
   match: MatchSummary;
   onPress: () => void;
   onJoin?: () => void;
   onWatchLive?: () => void;
   joining?: boolean;
+  /** The user has already joined this match → show "Joined" (disabled). */
+  joined?: boolean;
 }) {
   const statusColor = matchStatusColor(match.status);
   const winner = match.status === 'success' ? match.winner : null;
@@ -226,15 +229,17 @@ export function MatchCard({
           <Pressable
             onPress={(e) => {
               e.stopPropagation?.();
+              if (joined) return;
               onJoin();
             }}
-            disabled={joining}
-            style={({ pressed }) => [styles.joinBtn, !match.registrationOpen && styles.joinBtnClosed, pressed && { opacity: 0.85 }]}
+            disabled={joining || joined}
+            style={({ pressed }) => [styles.joinBtn, joined && styles.joinBtnJoined, !match.registrationOpen && !joined && styles.joinBtnClosed, pressed && { opacity: 0.85 }]}
             accessibilityRole="button"
-            accessibilityLabel="Join match"
+            accessibilityLabel={joined ? 'Joined' : 'Join match'}
+            accessibilityState={{ disabled: Boolean(joined) }}
           >
-            <Ionicons name="add-circle-outline" size={15} color={colors.white} />
-            <Text style={styles.joinBtnText}>{joining ? 'Joining…' : match.registrationOpen ? 'Join Match' : 'Closed'}</Text>
+            <Ionicons name={joined ? 'checkmark-circle' : 'add-circle-outline'} size={15} color={colors.white} />
+            <Text style={styles.joinBtnText}>{joined ? 'Joined' : joining ? 'Joining…' : match.registrationOpen ? 'Join Match' : 'Closed'}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -434,6 +439,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
   },
   joinBtnClosed: { opacity: 0.45 },
+  joinBtnJoined: { backgroundColor: '#1E8E5A' },
   joinBtnText: { color: colors.white, fontSize: 12.5, fontWeight: '800' },
   winner: {
     marginHorizontal: spacing.md,
