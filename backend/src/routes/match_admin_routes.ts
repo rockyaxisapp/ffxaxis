@@ -417,12 +417,17 @@ matchAdminRouter.get(
 matchAdminRouter.post(
   '/maintenance/run',
   asyncHandler(async (_req, res) => {
-    const [expired, released, reminded] = await Promise.all([
+    const { runDataCleanup } = await import('../services/data_cleanup.js');
+    const [expired, released, reminded, cleanup] = await Promise.all([
       processScheduledMatchTransitions(),
       processDueCredentialReleases(),
       processUpcomingMatchReminders(),
+      runDataCleanup(),
     ]);
-    res.json({ ok: true, data: { expiredMatches: expired, releasedCredentials: released, remindedMatches: reminded } });
+    res.json({
+      ok: true,
+      data: { expiredMatches: expired, releasedCredentials: released, remindedMatches: reminded, cleanup },
+    });
   }),
 );
 
