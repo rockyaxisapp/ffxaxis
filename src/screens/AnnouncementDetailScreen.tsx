@@ -159,6 +159,63 @@ export default function AnnouncementDetailScreen() {
     }
   }, [showDialog]);
 
+  // Safe internal navigation for announcement button destinations. Only these
+  // allow-listed destinations are navigated; anything unknown falls back to the
+  // explicit URL (with safe handling). This never executes arbitrary navigation.
+  const openButton = useCallback(
+    (button: { destination?: string; targetId?: string; url: string }) => {
+      const dest = button.destination;
+      const targetId = button.targetId;
+      switch (dest) {
+        case 'home':
+          navigation.navigate('MainTabs' as never);
+          return;
+        case 'sensi_store':
+          navigation.navigate('Store' as never);
+          return;
+        case 'community':
+          navigation.navigate('PostsFeed' as never);
+          return;
+        case 'teams':
+          navigation.navigate('EsportsTeams');
+          return;
+        case 'matches':
+          navigation.navigate('EsportsMatches');
+          return;
+        case 'esports':
+          navigation.navigate('CompetitiveMatches' as never);
+          return;
+        case 'nearby_players':
+          navigation.navigate('NearbyPlayers');
+          return;
+        case 'find_teammates':
+          navigation.navigate('FindTeammates');
+          return;
+        case 'chats':
+          navigation.navigate('MainTabs' as never);
+          return;
+        case 'profile':
+          navigation.navigate('AppSettings');
+          return;
+        case 'match_detail':
+          if (targetId) navigation.navigate('MatchDetail', { matchId: targetId });
+          else navigation.navigate('EsportsMatches');
+          return;
+        case 'product_detail':
+          if (targetId) navigation.navigate('ProductDetail', { productId: targetId });
+          else navigation.navigate('Store' as never);
+          return;
+        case 'announcement':
+          if (targetId) navigation.navigate('AnnouncementDetail', { announcementId: targetId });
+          return;
+        default:
+          // No safe internal destination → fall back to explicit URL only.
+          void openLink(button.url);
+      }
+    },
+    [navigation, openLink],
+  );
+
   const onReact = async (type: ReactionType) => {
     if (!announcement) return;
     setBusy(`react-${type}`);
@@ -612,7 +669,7 @@ export default function AnnouncementDetailScreen() {
           (button, index) => (
             <Pressable
               key={`${button.label}-${index}`}
-              onPress={() => void openLink(button.url)}
+              onPress={() => void openButton(button as { destination?: string; targetId?: string; url: string })}
               style={[
                 styles.actionButton,
                 button.style === 'primary' && styles.actionButtonPrimary,

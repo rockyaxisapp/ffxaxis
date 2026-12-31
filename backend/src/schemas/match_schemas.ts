@@ -425,7 +425,7 @@ export const DisputeInputSchema = z
   .object({
     title: z.string().trim().min(3).max(120),
     description: z.string().trim().min(3).max(3000),
-    evidence: z.array(z.object({ url: z.string().trim().max(1000), kind: z.enum(['image', 'video']).default('image') })).max(10).default([]),
+    evidence: z.array(z.object({ url: z.string().trim().max(1000), kind: z.enum(['image', 'audio', 'video']).default('image') })).max(10).default([]),
   })
   .strict();
 
@@ -455,7 +455,7 @@ export const CreateReportSchema = z
     title: z.string().trim().min(3).max(120),
     description: z.string().trim().min(3).max(3000),
     evidence: z
-      .array(z.object({ url: z.string().trim().max(1000), kind: z.enum(['image', 'video']).default('image'), name: z.string().trim().max(120).default('') }))
+      .array(z.object({ url: z.string().trim().max(1000), kind: z.enum(['image', 'audio', 'video']).default('image'), name: z.string().trim().max(120).default('') }))
       .max(8)
       .default([]),
   })
@@ -551,7 +551,7 @@ export const AdminReportListQuerySchema = z
 export const ReportEvidenceUploadSchema = z
   .object({
     url: z.string().trim().max(1000),
-    kind: z.enum(['image', 'video']).default('image'),
+    kind: z.enum(['image', 'audio', 'video']).default('image'),
     name: z.string().trim().max(120).default(''),
   })
   .strict();

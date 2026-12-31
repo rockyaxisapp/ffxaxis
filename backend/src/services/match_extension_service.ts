@@ -511,7 +511,8 @@ export async function searchMatchesForUser(
     const { loadCallerTeam, evaluateEligibility, ESPORTS_TIER_ORDER } = await import('./match_registration_service.js');
     const team = await loadCallerTeam(uid);
     if (!team) {
-      list = [];
+      // Users without a team may browse every eSports match; only REGISTRATION
+      // requires a qualifying team (enforced by registerTeamForMatch).
     } else {
       list = list.filter((m) => {
         if (evaluateEligibility(m, team).eligible) return true;
@@ -647,6 +648,11 @@ export interface MyMatchEntry {
   registration: RegistrationView | null;
   /** Whether the user can see credentials for this match (leader or confirmed member). */
   canViewCredentials: boolean;
+  /** Released room credentials for authorized users only (null when not released / not authorized). */
+  roomId: string | null;
+  roomPassword: string | null;
+  /** True when credentials exist and are released (even if not authorized to see values). */
+  credentialsReleased: boolean;
 }
 
 export async function listMyMatchesForUser(uid: string, query: { tab?: string; classification?: string; competitionType?: string; categoryId?: string; status?: string; q?: string; limit?: number }): Promise<{ entries: MyMatchEntry[]; total: number }> {
@@ -728,7 +734,22 @@ export async function listMyMatchesForUser(uid: string, query: { tab?: string; c
     }
 
     const canViewCredentials = regStatus === 'confirmed' && (reg.leaderUid === uid || reg.uid === uid || reg.roster.some((p) => p.uid === uid));
-    entries.push({ match, registration: reg, canViewCredentials });
+    // Attach released room credentials for the card (only when authorized + released).
+    let roomId: string | null = null;
+    let roomPassword: string | null = null;
+    let credentialsReleased = false;
+    try {
+      const { getMatchCredentialsForUser } = await import('./match_registration_service.js');
+      const creds = await getMatchCredentialsForUser(uid, reg.matchId);
+      credentialsReleased = creds.released === true;
+      if (canViewCredentials && creds.released && creds.roomId) {
+        roomId = creds.roomId;
+        roomPassword = creds.roomPassword ?? null;
+      }
+    } catch {
+      // Credentials are optional; never fail the My Matches listing because of them.
+    }
+    entries.push({ match, registration: reg, canViewCredentials, roomId, roomPassword, credentialsReleased });
   }
 
   entries.sort((a, b) => matchStartsAt(a.match) - matchStartsAt(b.match));

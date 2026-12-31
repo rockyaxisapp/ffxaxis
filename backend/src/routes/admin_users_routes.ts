@@ -70,6 +70,58 @@ adminUsersRouter.get(
   }),
 );
 
+/* Admin role management routes must be declared before GET /:uid. */
+const RoleAssignSchema = z
+  .object({
+    username: z.string().trim().min(1).max(64),
+    role: z.enum(['user', 'moderator', 'admin']),
+    reason: z.string().trim().max(200).default(''),
+  })
+  .strict();
+
+/** GET /api/admin/users/admins — list admin & moderator accounts. */
+adminUsersRouter.get(
+  '/admins',
+  asyncHandler(async (_req, res) => {
+    const { listAdmins } = await import('../services/admin_roles.js');
+    const admins = await listAdmins(true);
+    res.json({ ok: true, data: { admins } });
+  }),
+);
+
+/** GET /api/admin/users/role-changes — role change audit history. */
+adminUsersRouter.get(
+  '/role-changes',
+  asyncHandler(async (req, res) => {
+    const { listRoleChanges } = await import('../services/admin_roles.js');
+    const limit = Number(req.query.limit ?? 100) || 100;
+    const changes = await listRoleChanges(Math.max(1, Math.min(200, limit)));
+    res.json({ ok: true, data: { changes } });
+  }),
+);
+
+/**
+ * POST /api/admin/users/roles — assign admin/moderator/user to a user by username.
+ * Super-admin only (SUPER_ADMIN_EMAILS / PRIMARY_SUPER_ADMIN).
+ */
+adminUsersRouter.post(
+  '/roles',
+  asyncHandler(async (req, res) => {
+    const { assignRole, isSuperAdmin } = await import('../services/admin_roles.js');
+    const { writeAuditEntry } = await import('../services/esports_service.js');
+    const input = RoleAssignSchema.parse(req.body ?? {});
+    const actor = { uid: req.session!.sub, email: req.session!.email };
+    if (!isSuperAdmin(actor)) throw new ApiError(403, 'forbidden', 'Only super admins can change admin roles.');
+    const user = await assignRole(actor, input.username, input.role, input.reason);
+    await writeAuditEntry({ uid: actor.uid, email: actor.email }, 'admin.role.assign', {
+      targetId: user.uid,
+      newState: { username: user.username, role: user.role },
+      reason: input.reason,
+    });
+    res.json({ ok: true, data: { user } });
+  }),
+);
+
 const DeleteBodySchema = z.object({ reason: z.string().trim().max(240).default('') }).strict().partial();
 
 /** GET /api/admin/users/:uid — full account info + deletion status for one user. */

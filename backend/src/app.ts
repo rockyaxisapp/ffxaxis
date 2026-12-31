@@ -3,6 +3,7 @@ import cors from 'cors';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { helmet, rateLimit } from './lib/rate_limit.js';
+import { getCacheStats } from './lib/cache.js';
 import { allowedOrigins, getEnv } from './lib/env.js';
 import { errorHandler, notFoundHandler } from './lib/errors.js';
 import { authRouter } from './routes/auth_routes.js';
@@ -24,6 +25,7 @@ import { matchRouter } from './routes/match_routes.js';
 import { matchAdminRouter } from './routes/match_admin_routes.js';
 import { adminUsersRouter } from './routes/admin_users_routes.js';
 import { homeRouter } from './routes/home_routes.js';
+import { appRouter, appAdminRouter } from './routes/app_release_routes.js';
 
 /**
  * Builds the Express application. Kept separate from the server entrypoint
@@ -82,11 +84,28 @@ export function createApp(): Express {
     });
   });
 
+  // Request timing / slow-endpoint monitoring (structured, no secrets).
+  app.use((req, res, next) => {
+    const start = Date.now();
+    res.on('finish', () => {
+      const ms = Date.now() - start;
+      if (ms >= 1000 || res.statusCode >= 500) {
+        console.warn(`[req] ${req.method} ${req.path} ${res.statusCode} ${ms}ms`);
+      }
+    });
+    next();
+  });
+
   // Health checks: both /health (plain) and /api/health (original API path).
   const healthHandler = (_req: Request, res: Response): void => {
     res.json({
       ok: true,
-      data: { status: 'up', service: 'ffx-axis-backend', time: new Date().toISOString() },
+      data: {
+        status: 'up',
+        service: 'ffx-axis-backend',
+        time: new Date().toISOString(),
+        cache: getCacheStats(),
+      },
     });
   };
   app.get('/health', healthHandler);
@@ -121,6 +140,8 @@ export function createApp(): Express {
   app.use('/api/admin/matches', matchAdminRouter);
   app.use('/api/admin/users', adminUsersRouter);
   app.use('/api/matches', matchRouter);
+  app.use('/api/app', appRouter);
+  app.use('/api/admin/app-releases', appAdminRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api', userRouter);
 

@@ -21,6 +21,9 @@ ios/
 backend-service-account.json
 *service-account*.json
 *.pem
+# Release signing keystore — NEVER commit
+credentials/
+*.keystore
 .env
 .env.*
 !.env.example

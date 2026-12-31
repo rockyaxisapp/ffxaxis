@@ -194,3 +194,24 @@ export const LeaveTeamSchema = z
     reason: z.string().trim().max(240).default(''),
   })
   .strict();
+/* ------------------------------------------------------------------ */
+/* Team punishment schemas (admin)                                     */
+/* ------------------------------------------------------------------ */
+
+export const PunishmentTypeSchema = z.enum(['no_register', 'no_leave_or_modify', 'no_delete', 'team_readonly']);
+
+export const CreateTeamPunishmentSchema = z
+  .object({
+    type: PunishmentTypeSchema,
+    reason: z.string().trim().min(2, 'Give a short reason').max(240),
+    startsAt: z.string().datetime({ offset: true }).optional(),
+    expiresAt: z.string().datetime({ offset: true }).optional(),
+    durationHours: z.coerce.number().positive().max(24 * 365).optional(),
+  })
+  .strict();
+
+export const ExtendTeamPunishmentSchema = z
+  .object({
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();

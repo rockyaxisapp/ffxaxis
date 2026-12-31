@@ -138,6 +138,9 @@ esportsRouter.post(
   asyncHandler(async (req, res) => {
     const input = LeaveTeamSchema.parse(req.body ?? {});
     const result = await leaveMyTeam(req.session!.sub, input);
+    const { invalidateTeamCategories, invalidateTeams } = await import('../lib/cache.js');
+    await invalidateTeams();
+    await invalidateTeamCategories();
     res.json({ ok: true, data: result });
   }),
 );
@@ -147,6 +150,9 @@ esportsRouter.post(
   asyncHandler(async (req, res) => {
     const input = CreateTeamSchema.parse(req.body);
     const team = await createTeam(req.session!.sub, input);
+    const { invalidateTeamCategories, invalidateTeams } = await import('../lib/cache.js');
+    await invalidateTeams(team.id);
+    await invalidateTeamCategories();
     res.status(201).json({ ok: true, data: { team } });
   }),
 );
@@ -165,6 +171,9 @@ esportsRouter.delete(
   asyncHandler(async (req, res) => {
     const reason = typeof req.query.reason === 'string' ? req.query.reason.slice(0, 240) : '';
     await deleteMyTeam(req.session!.sub, reason);
+    const { invalidateTeamCategories, invalidateTeams } = await import('../lib/cache.js');
+    await invalidateTeams();
+    await invalidateTeamCategories();
     res.json({ ok: true, data: { deleted: true } });
   }),
 );
@@ -191,6 +200,8 @@ esportsRouter.delete(
     const uid = InvitationIdSchema.parse(req.params.uid);
     const reason = typeof req.query.reason === 'string' ? req.query.reason.slice(0, 240) : '';
     await removeMember(req.session!.sub, uid, reason);
+    const { invalidateTeams } = await import('../lib/cache.js');
+    await invalidateTeams();
     res.json({ ok: true, data: { removed: true } });
   }),
 );
@@ -226,6 +237,35 @@ esportsRouter.delete(
   }),
 );
 
+esportsRouter.post(
+  '/team/me/invitations/:id/resend',
+  inviteLimiter,
+  asyncHandler(async (req, res) => {
+    const id = InvitationIdSchema.parse(req.params.id);
+    const { resendInvitation } = await import('../services/esports_service.js');
+    const invitation = await resendInvitation(req.session!.sub, id);
+    res.json({ ok: true, data: { invitation } });
+  }),
+);
+
+esportsRouter.get(
+  '/team/me/restrictions',
+  asyncHandler(async (req, res) => {
+    const { getMyTeam } = await import('../services/esports_service.js');
+    const { getActiveTeamPunishments, getTeamActiveMatchLocks } = await import('../services/team_restrictions.js');
+    const { team } = await getMyTeam(req.session!.sub);
+    if (!team) {
+      res.json({ ok: true, data: { punishments: [], matchLocks: [] } });
+      return;
+    }
+    const [punishments, matchLocks] = await Promise.all([
+      getActiveTeamPunishments(team.id),
+      getTeamActiveMatchLocks(team.id),
+    ]);
+    res.json({ ok: true, data: { punishments, matchLocks } });
+  }),
+);
+
 esportsRouter.get(
   '/invitations',
   asyncHandler(async (req, res) => {
@@ -239,6 +279,8 @@ esportsRouter.post(
   asyncHandler(async (req, res) => {
     const id = InvitationIdSchema.parse(req.params.id);
     const invitation = await acceptInvitation(req.session!.sub, id);
+    const { invalidateTeams } = await import('../lib/cache.js');
+    await invalidateTeams();
     res.json({ ok: true, data: { invitation } });
   }),
 );

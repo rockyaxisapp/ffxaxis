@@ -182,10 +182,25 @@ export default function MyMatchesScreen() {
               </Text>
             </View>
           ) : null}
-          {entry.canViewCredentials ? (
+          {entry.canViewCredentials && entry.roomId ? (
+            <View style={styles.credBox}>
+              <View style={styles.credRow}>
+                <Ionicons name="key-outline" size={12} color={colors.success} />
+                <Text style={styles.credLabel}>ROOM CREDENTIALS</Text>
+              </View>
+              <Text style={styles.credValue} selectable>
+                Room ID: <Text style={styles.credStrong}>{entry.roomId}</Text>
+              </Text>
+              {entry.roomPassword ? (
+                <Text style={styles.credValue} selectable>
+                  Password: <Text style={styles.credStrong}>{entry.roomPassword}</Text>
+                </Text>
+              ) : null}
+            </View>
+          ) : entry.canViewCredentials ? (
             <View style={styles.credRow}>
               <Ionicons name="key-outline" size={12} color={colors.success} />
-              <Text style={styles.credText}>Room credentials available in match details after release</Text>
+              <Text style={styles.credText}>Room credentials will appear here once released</Text>
             </View>
           ) : null}
         </View>
@@ -357,4 +372,16 @@ const styles = StyleSheet.create({
   winnerText: { flex: 1, color: colors.warning, fontSize: 11.5, fontWeight: '800' },
   credRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
   credText: { flex: 1, color: colors.success, fontSize: 10.5, fontWeight: '700' },
+  credBox: {
+    marginTop: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(47, 224, 140, 0.3)',
+    backgroundColor: 'rgba(47, 224, 140, 0.08)',
+    gap: 2,
+  },
+  credLabel: { color: colors.success, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.8 },
+  credValue: { color: colors.text, fontSize: 12.5, fontWeight: '600' },
+  credStrong: { color: colors.white, fontWeight: '800' },
 });

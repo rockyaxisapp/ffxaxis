@@ -15,6 +15,7 @@ import { AuthProvider } from './src/providers/auth-context';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppDialogProvider } from './src/components/AppDialog';
 import { TopNoticeBubble } from './src/components/TopNoticeBubble';
+import { AppUpdateGate } from './src/components/AppUpdateGate';
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -44,6 +45,7 @@ export default function App() {
           <StatusBar style="light" />
           <RootNavigator />
           <TopNoticeBubble />
+          <AppUpdateGate />
         </AppDialogProvider>
       </AuthProvider>
     </SafeAreaProvider>

@@ -27,6 +27,7 @@
     "jsonwebtoken": "^9.0.2",
     "livekit-server-sdk": "^2.21.0",
     "multer": "^2.5.0",
+    "redis": "^6.4.0",
     "ws": "^8.23.4",
     "zod": "^3.24.1"
   },
@@ -37,6 +38,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^22.10.2",
     "@types/ws": "^8.18.2",
+    "firebase-tools": "^16.0.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }

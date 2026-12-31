@@ -24,6 +24,8 @@ interface UserProfileResponse {
 
 export interface PrivateLocationStatus {
   enabled: boolean;
+  /** Whether the user opts into appearing in Nearby Players results. */
+  discoverable: boolean;
   accuracyMeters: number | null;
   updatedAt: string | null;
 }
@@ -159,6 +161,15 @@ export async function savePrivatePlayerLocation(location: {
 /** Removes the signed-in user's private location record. */
 export async function removePrivatePlayerLocation(): Promise<void> {
   await apiRequest<{ removed: boolean }>('/api/me/location', { method: 'DELETE' });
+}
+
+/** Enables/disables Nearby Players discoverability for the saved location. */
+export async function setNearbyDiscoverability(discoverable: boolean): Promise<PrivateLocationStatus> {
+  const response = await apiRequest<{ location: PrivateLocationStatus }>('/api/me/location', {
+    method: 'PATCH',
+    body: { discoverable },
+  });
+  return response.location;
 }
 
 export interface NearbyPlayerPage {

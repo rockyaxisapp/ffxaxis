@@ -38,7 +38,16 @@ interface Coordinates {
 }
 
 export interface NearbyPlayerResult extends PlayerSearchResult {
+  /** Approximate distance in km (rounded). */
   distanceKm: number;
+  /** Privacy-preserving broad distance category (never exact meters). */
+  distanceCategory: 'under_2km' | 'under_5km' | 'under_10km';
+}
+
+export function distanceCategory(distanceKm: number): NearbyPlayerResult['distanceCategory'] {
+  if (distanceKm <= 2) return 'under_2km';
+  if (distanceKm <= 5) return 'under_5km';
+  return 'under_10km';
 }
 
 export interface NearbyPlayerPage {
@@ -160,6 +169,17 @@ export async function findNearbyPlayers(
   viewerUid: string,
   cursorValue?: string,
 ): Promise<NearbyPlayerPage> {
+  // Short-TTL cache per viewer + cursor (results depend on viewer location).
+  // Invalidated on any location/discoverability change (see routes + cache invalidators).
+  const { TTL, cached } = await import('../lib/cache.js');
+  const key = `nearby:${viewerUid}:${cursorValue ?? 'first'}`;
+  return cached(key, { ttl: TTL.SHORT }, () => loadNearbyPlayers(viewerUid, cursorValue));
+}
+
+async function loadNearbyPlayers(
+  viewerUid: string,
+  cursorValue?: string,
+): Promise<NearbyPlayerPage> {
   const cursor = cursorValue ? decodeCursor(cursorValue) : null;
   const db = firestore();
   const locations = db.collection(PRIVATE_PLAYER_LOCATIONS);
@@ -227,6 +247,8 @@ export async function findNearbyPlayers(
     const distanceByUid = new Map<string, number>();
     for (const doc of snapshot.docs) {
       if (doc.id === viewerUid) continue;
+      // Privacy: only users who explicitly enabled discoverability appear in results.
+      if (doc.data().discoverable === false) continue;
       const candidate = readCoordinates(doc.data());
       if (!candidate) continue;
       if (candidate.longitude < box.minLongitude || candidate.longitude > box.maxLongitude) continue;
@@ -253,6 +275,7 @@ export async function findNearbyPlayers(
       players.push({
         ...mapPlayerSearchDoc(doc.id, playerProfile.data() ?? {}),
         distanceKm: Math.round(distance * 10) / 10,
+        distanceCategory: distanceCategory(distance),
       });
     }
 

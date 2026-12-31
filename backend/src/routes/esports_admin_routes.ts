@@ -48,6 +48,10 @@ function admin(req: Express.Request) {
 function cacheBustAudit(teamId?: string) {
   invalidatePlayerViewCache();
   void teamId;
+  // Also invalidate the team cache after admin mutations (fire-and-forget).
+  void import('../lib/cache.js')
+    .then(({ invalidateTeamCategories, invalidateTeams }) => Promise.all([invalidateTeams(teamId), invalidateTeamCategories()]))
+    .catch(() => undefined);
 }
 
 /* ---------------------------------------------------------------- */
@@ -252,5 +256,93 @@ esportsAdminRouter.patch(
     const patch = TeamSettingsPatchSchema.parse(req.body ?? {});
     const settings = await updateTeamSettings(admin(req), patch);
     res.json({ ok: true, data: { settings } });
+  }),
+);
+/* ---------------------------------------------------------------- */
+/* Team punishments (time-limited admin restrictions)                 */
+/* ---------------------------------------------------------------- */
+
+esportsAdminRouter.get(
+  '/teams/:id/punishments',
+  asyncHandler(async (req, res) => {
+    const { listTeamPunishments } = await import('../services/team_restrictions.js');
+    const punishments = await listTeamPunishments(String(req.params.id));
+    res.json({ ok: true, data: { punishments } });
+  }),
+);
+
+esportsAdminRouter.post(
+  '/teams/:id/punishments',
+  asyncHandler(async (req, res) => {
+    const { CreateTeamPunishmentSchema } = await import('../schemas/esports_schemas.js');
+    const { createTeamPunishment, getTeamName } = await import('../services/team_restrictions.js');
+    const { writeAuditEntry } = await import('../services/esports_service.js');
+    const input = CreateTeamPunishmentSchema.parse(req.body ?? {});
+    const teamId = String(req.params.id);
+    let expiresAt: Date | undefined;
+    if (input.expiresAt) expiresAt = new Date(input.expiresAt);
+    else if (input.durationHours) expiresAt = new Date(Date.now() + input.durationHours * 60 * 60 * 1000);
+    const teamName = await getTeamName(teamId);
+    const punishment = await createTeamPunishment(
+      admin(req),
+      {
+        teamId,
+        type: input.type,
+        reason: input.reason,
+        startsAt: input.startsAt ? new Date(input.startsAt) : undefined,
+        expiresAt,
+      },
+      teamName,
+    );
+    await writeAuditEntry(admin(req), 'team.punishment.create', {
+      teamId,
+      targetId: punishment.id,
+      newState: { type: punishment.type, reason: punishment.reason, expiresAt: punishment.expiresAt },
+      reason: input.reason,
+    });
+    res.status(201).json({ ok: true, data: { punishment } });
+  }),
+);
+
+esportsAdminRouter.post(
+  '/punishments/:id/revoke',
+  asyncHandler(async (req, res) => {
+    const { revokeTeamPunishment } = await import('../services/team_restrictions.js');
+    const { writeAuditEntry } = await import('../services/esports_service.js');
+    const punishment = await revokeTeamPunishment(admin(req), String(req.params.id));
+    await writeAuditEntry(admin(req), 'team.punishment.revoke', {
+      teamId: punishment.teamId,
+      targetId: punishment.id,
+      newState: { revoked: true },
+      reason: 'Punishment revoked',
+    });
+    res.json({ ok: true, data: { punishment } });
+  }),
+);
+
+esportsAdminRouter.patch(
+  '/punishments/:id/extend',
+  asyncHandler(async (req, res) => {
+    const { ExtendTeamPunishmentSchema } = await import('../schemas/esports_schemas.js');
+    const { extendTeamPunishment } = await import('../services/team_restrictions.js');
+    const { writeAuditEntry } = await import('../services/esports_service.js');
+    const input = ExtendTeamPunishmentSchema.parse(req.body ?? {});
+    const punishment = await extendTeamPunishment(admin(req), String(req.params.id), new Date(input.expiresAt));
+    await writeAuditEntry(admin(req), 'team.punishment.extend', {
+      teamId: punishment.teamId,
+      targetId: punishment.id,
+      newState: { expiresAt: punishment.expiresAt },
+      reason: 'Punishment extended',
+    });
+    res.json({ ok: true, data: { punishment } });
+  }),
+);
+
+esportsAdminRouter.get(
+  '/punishments',
+  asyncHandler(async (_req, res) => {
+    const { listAllTeamPunishments } = await import('../services/team_restrictions.js');
+    const punishments = await listAllTeamPunishments(150);
+    res.json({ ok: true, data: { punishments } });
   }),
 );

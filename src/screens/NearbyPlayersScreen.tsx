@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
@@ -23,6 +24,7 @@ import {
   NEARBY_PLAYER_RADIUS_KM,
   removePrivatePlayerLocation,
   savePrivatePlayerLocation,
+  setNearbyDiscoverability,
   type PrivateLocationStatus,
 } from '../services/userService';
 import { colors, radius, spacing, typography } from '../theme/tokens';
@@ -33,6 +35,7 @@ type Nav = NativeStackNavigationProp<MainStackParamList, 'NearbyPlayers'>;
 
 const EMPTY_LOCATION_STATUS: PrivateLocationStatus = {
   enabled: false,
+  discoverable: false,
   accuracyMeters: null,
   updatedAt: null,
 };
@@ -44,6 +47,7 @@ export default function NearbyPlayersScreen() {
   const [statusLoading, setStatusLoading] = useState(true);
   const [finding, setFinding] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [toggleBusy, setToggleBusy] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [results, setResults] = useState<NearbyPlayerResult[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -190,6 +194,19 @@ export default function NearbyPlayersScreen() {
     );
   };
 
+  const toggleDiscoverability = useCallback(async (next: boolean) => {
+    if (toggleBusy || !locationStatus.enabled) return;
+    setToggleBusy(true);
+    try {
+      const status = await setNearbyDiscoverability(next);
+      setLocationStatus(status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update discoverability.');
+    } finally {
+      setToggleBusy(false);
+    }
+  }, [toggleBusy, locationStatus.enabled]);
+
   return (
     <ChatBackground>
       <SafeAreaView style={styles.root} edges={['top']}>
@@ -227,6 +244,23 @@ export default function NearbyPlayersScreen() {
           </View>
           {statusLoading ? <ActivityIndicator size="small" color={colors.primaryBright} /> : null}
         </View>
+
+        {locationStatus.enabled ? (
+          <View style={styles.discoverRow}>
+            <View style={styles.locationCopy}>
+              <Text style={styles.locationTitle}>Appear in Nearby Players</Text>
+              <Text style={styles.locationSubtitle}>
+                Only enabled players can see you, and only as an approximate distance.
+              </Text>
+            </View>
+            <Switch
+              value={locationStatus.discoverable}
+              onValueChange={(next) => void toggleDiscoverability(next)}
+              disabled={toggleBusy}
+              accessibilityLabel="Toggle Nearby Players discoverability"
+            />
+          </View>
+        ) : null}
 
         <Pressable
           onPress={() => void findNearby()}
@@ -378,6 +412,18 @@ const styles = StyleSheet.create({
   locationCopy: { flex: 1, gap: 3 },
   locationTitle: { color: colors.text, fontSize: typography.small.fontSize, fontWeight: '800' },
   locationSubtitle: { color: colors.textMuted, fontSize: typography.tiny.fontSize, lineHeight: 16 },
+  discoverRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,182,255,0.18)',
+  },
   findButton: {
     minHeight: 52,
     flexDirection: 'row',

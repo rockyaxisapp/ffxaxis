@@ -16,37 +16,8 @@ export async function getHomeFeed(uid: string): Promise<{
 }> {
   const db = firestore();
 
-  // Latest published announcement.
-  let latestAnnouncement: Awaited<ReturnType<typeof getHomeFeed>>['latestAnnouncement'] = null;
-  try {
-    const res = await listAnnouncements({ limit: 1 });
-    const a = res.announcements[0];
-    if (a) {
-      latestAnnouncement = {
-        id: a.id,
-        title: a.title,
-        body: a.description,
-        imageUrl: a.coverImage || a.media?.[0]?.url || '',
-        createdAt: a.publishedAt ?? a.createdAt,
-      };
-    }
-  } catch {
-    // ignore
-  }
-
-  // Latest free sensi product.
-  let freeSensi: Awaited<ReturnType<typeof getHomeFeed>>['freeSensi'] = null;
-  try {
-    const products = await listProducts(false);
-    const free = products.find((p) => p.tier === 'free' && p.isPublished) ?? products.find((p) => p.tier === 'free');
-    if (free) {
-      freeSensi = { id: free.id, title: free.title, description: free.description, coverImageUrl: free.coverImageUrl, price: free.price, downloadUrl: free.downloadUrl };
-    }
-  } catch {
-    // ignore
-  }
-
-  // Most-liked posts — top 3 (community feed, public posts).
+  // Most-liked posts — top 3 (community feed, public posts). Loaded first so
+  // announcement de-duplication can reference them by id.
   let trendingPosts: Awaited<ReturnType<typeof getHomeFeed>>['trendingPosts'] = [];
   try {
     const page = await listFeedPosts(uid, { limit: 30 } as unknown as Parameters<typeof listFeedPosts>[1]);
@@ -65,6 +36,42 @@ export async function getHomeFeed(uid: string): Promise<{
         createdAt: p.createdAt ?? null,
       }));
     trendingPosts = posts;
+  } catch {
+    // ignore
+  }
+
+  // Latest published announcement — de-duplicated by reliable identifiers.
+  // If an announcement is already represented by a featured/trending post (same
+  // post id as the announcement's linkedFeaturePostId, or same id), skip it and
+  // take the next one. Titles are never used for matching.
+  let latestAnnouncement: Awaited<ReturnType<typeof getHomeFeed>>['latestAnnouncement'] = null;
+  try {
+    const trendingIds = new Set(trendingPosts.map((p) => p.id));
+    const res = await listAnnouncements({ limit: 6 });
+    const candidate = res.announcements.find(
+      (a) => !trendingIds.has(a.id) && !(a.linkedFeaturePostId && trendingIds.has(a.linkedFeaturePostId)),
+    );
+    if (candidate) {
+      latestAnnouncement = {
+        id: candidate.id,
+        title: candidate.title,
+        body: candidate.description,
+        imageUrl: candidate.coverImage || candidate.media?.[0]?.url || '',
+        createdAt: candidate.publishedAt ?? candidate.createdAt,
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  // Latest free sensi product.
+  let freeSensi: Awaited<ReturnType<typeof getHomeFeed>>['freeSensi'] = null;
+  try {
+    const products = await listProducts(false);
+    const free = products.find((p) => p.tier === 'free' && p.isPublished) ?? products.find((p) => p.tier === 'free');
+    if (free) {
+      freeSensi = { id: free.id, title: free.title, description: free.description, coverImageUrl: free.coverImageUrl, price: free.price, downloadUrl: free.downloadUrl };
+    }
   } catch {
     // ignore
   }

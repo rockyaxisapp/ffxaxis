@@ -25,6 +25,9 @@ const NAV: { href: string; label: string; icon: string }[] = [
   { href: '/chats/groups', label: 'Group Management', icon: '👥' },
   { href: '/activity', label: 'Activity', icon: '📋' },
   { href: '/users', label: 'Users & Deletion', icon: '👤' },
+  { href: '/admin-roles', label: 'Admin Roles', icon: '🛡️' },
+  { href: '/punishments', label: 'Team Punishments', icon: '⛔' },
+  { href: '/app-releases', label: 'APK Releases', icon: '📦' },
 ];
 
 export function AdminShell({ children }: { children: ReactNode }) {

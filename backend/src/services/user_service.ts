@@ -92,8 +92,14 @@ export const PRIVATE_PLAYER_LOCATIONS = 'privatePlayerLocations';
 
 export interface PrivateLocationStatus {
   enabled: boolean;
+  discoverable: boolean;
   accuracyMeters: number | null;
   updatedAt: string | null;
+}
+
+/** Rounds coordinates to ~1 km grid for privacy-preserving discovery (never exact GPS). */
+export function approximateCoordinate(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function toIso(value: unknown): string | null {
@@ -156,12 +162,14 @@ function privateLocationRef(uid: string) {
 export async function getPrivateLocationStatus(uid: string): Promise<PrivateLocationStatus> {
   const snapshot = await privateLocationRef(uid).get();
   if (!snapshot.exists) {
-    return { enabled: false, accuracyMeters: null, updatedAt: null };
+    return { enabled: false, discoverable: false, accuracyMeters: null, updatedAt: null };
   }
 
   const data = snapshot.data() ?? {};
   return {
     enabled: true,
+    // Legacy docs without a flag stay discoverable so existing users aren't silently hidden.
+    discoverable: data.discoverable !== false,
     accuracyMeters: typeof data.accuracyMeters === 'number' ? data.accuracyMeters : null,
     updatedAt: toIso(data.updatedAt),
   };
@@ -171,12 +179,28 @@ export async function savePrivatePlayerLocation(
   uid: string,
   location: PreciseLocationInput,
 ): Promise<PrivateLocationStatus> {
+  // Store APPROXIMATE coordinates for discovery only; exact GPS is never persisted
+  // or exposed. `discoverable` defaults to true when a user actively saves a location.
   await privateLocationRef(uid).set({
-    ...location,
+    latitude: approximateCoordinate(location.latitude),
+    longitude: approximateCoordinate(location.longitude),
+    accuracyMeters: location.accuracyMeters,
+    discoverable: location.discoverable !== false,
     // Numeric client timestamp (millis). Avoids serverTimestamp placeholder values in
     // cursor pagination comparisons, which caused Firestore "index" errors.
     updatedAt: Timestamp.now(),
   });
+  return getPrivateLocationStatus(uid);
+}
+
+/** Toggles Nearby Players discoverability without changing the saved approximate location. */
+export async function setNearbyDiscoverability(uid: string, discoverable: boolean): Promise<PrivateLocationStatus> {
+  const ref = privateLocationRef(uid);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new ApiError(409, 'location_required', 'Save your location before changing discoverability.');
+  }
+  await ref.update({ discoverable });
   return getPrivateLocationStatus(uid);
 }
 

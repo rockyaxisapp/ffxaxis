@@ -33,6 +33,12 @@ export async function registerForPushNotifications(): Promise<string | null> {
   if (registered) return null;
   try {
     if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('default', {
+        name: 'Notifications',
+        importance: 4,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#38B6FF',
+      });
       await Notifications.setNotificationChannelAsync('community', {
         name: 'Community notices',
         importance: 4, // AndroidImportance.HIGH

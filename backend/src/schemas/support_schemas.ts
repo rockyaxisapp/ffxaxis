@@ -6,6 +6,16 @@ export const SUPPORT_CATEGORIES = [
   'payment',
   'player_report',
   'feature_request',
+  'match_problem',
+  'team_problem',
+  'player_problem',
+  'registration_problem',
+  'match_result_dispute',
+  'room_issue',
+  'chat_problem',
+  'account_profile',
+  'store_payment',
+  'app_bug',
   'other',
 ] as const;
 
@@ -21,7 +31,7 @@ const supportUrl = z
 
 export const SupportAttachmentSchema = z
   .object({
-    type: z.enum(['image', 'video']),
+    type: z.enum(['image', 'audio', 'video']),
     url: supportUrl,
     name: z.string().trim().min(1).max(160),
     size: z.number().int().min(0).max(25 * 1024 * 1024),

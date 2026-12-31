@@ -2,6 +2,7 @@ import { FieldValue, type DocumentData } from 'firebase-admin/firestore';
 import type { z } from 'zod';
 
 import { ApiError } from '../lib/errors.js';
+import { TTL, cached, invalidateMatchCategories, invalidateMatches } from '../lib/cache.js';
 import {
   MATCH,
   assertAdmin,
@@ -140,21 +141,23 @@ function mapCategory(id: string, data: DocumentData): MatchCategoryView {
 }
 
 export async function listMatchCategories(includeInactive = false): Promise<MatchCategoryView[]> {
-  await ensureDefaultMatchData();
-  const snap = await db().collection(MATCH.categories).get();
-  const categories = snap.docs
-    .map((doc) => mapCategory(doc.id, doc.data()))
-    .filter((c) => (includeInactive ? true : c.isActive))
-    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
-  // match counts
-  const allMatches = await db().collection(MATCH.matches).get();
-  const counts = new Map<string, number>();
-  allMatches.docs.forEach((doc) => {
-    const data = doc.data();
-    if (data.status === 'draft' || data.status === 'archived' || data.status === 'cancelled') return;
-    counts.set(str(data.categoryId), (counts.get(str(data.categoryId)) ?? 0) + 1);
+  return cached(`match:categories:${includeInactive ? 'all' : 'active'}`, { ttl: TTL.MATCH_CATEGORIES }, async () => {
+    await ensureDefaultMatchData();
+    const snap = await db().collection(MATCH.categories).get();
+    const categories = snap.docs
+      .map((doc) => mapCategory(doc.id, doc.data()))
+      .filter((c) => (includeInactive ? true : c.isActive))
+      .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+    // match counts
+    const allMatches = await db().collection(MATCH.matches).get();
+    const counts = new Map<string, number>();
+    allMatches.docs.forEach((doc) => {
+      const data = doc.data();
+      if (data.status === 'draft' || data.status === 'archived' || data.status === 'cancelled') return;
+      counts.set(str(data.categoryId), (counts.get(str(data.categoryId)) ?? 0) + 1);
+    });
+    return categories.map((c) => ({ ...c, matchCount: counts.get(c.id) ?? 0 }));
   });
-  return categories.map((c) => ({ ...c, matchCount: counts.get(c.id) ?? 0 }));
 }
 
 export async function createMatchCategory(actor: MatchActor, input: MatchCategoryInput): Promise<MatchCategoryView> {
@@ -183,6 +186,7 @@ export async function createMatchCategory(actor: MatchActor, input: MatchCategor
     updatedAt: now,
   });
   await writeMatchAudit(actor, 'match_category.create', { targetId: id, newState: input });
+  await invalidateMatchCategories();
   return mapCategory(id, { ...input, slug });
 }
 
@@ -212,6 +216,7 @@ export async function updateMatchCategory(
     previousState: { name: prev.name, isActive: prev.isActive, order: prev.order },
     newState: { ...patch },
   });
+  await invalidateMatchCategories();
   return mapCategory(id, { ...snap.data(), ...update });
 }
 
@@ -607,11 +612,14 @@ async function categoryLookup(categoryId: string, categoryName: string): Promise
 }
 
 export async function getMatchView(id: string): Promise<MatchView | null> {
-  const doc = await db().collection(MATCH.matches).doc(id).get();
-  if (!doc.exists) return null;
-  const data = doc.data() ?? {};
-  const category = await categoryLookup(str(data.categoryId), str(data.categoryName));
-  return withDerived(mapMatch(id, data, category));
+  // Cache-aside: match details are read constantly (cards, eligibility, registration).
+  return cached(`match:detail:${id}`, { ttl: TTL.MATCH_DETAIL }, async () => {
+    const doc = await db().collection(MATCH.matches).doc(id).get();
+    if (!doc.exists) return null;
+    const data = doc.data() ?? {};
+    const category = await categoryLookup(str(data.categoryId), str(data.categoryName));
+    return withDerived(mapMatch(id, data, category));
+  });
 }
 
 export async function adminGetMatch(id: string): Promise<MatchView> {
@@ -684,6 +692,8 @@ export async function createMatch(actor: MatchActor, input: CreateMatchInput): P
     matchId: ref.id,
     newState: { title: input.title, categoryId: input.categoryId, status: input.status },
   });
+  await invalidateMatches(ref.id);
+  await invalidateMatchCategories();
   return (await getMatchView(ref.id))!;
 }
 
@@ -750,6 +760,8 @@ export async function updateMatch(actor: MatchActor, id: string, patch: UpdateMa
       // notification best effort
     }
   }
+  await invalidateMatches(id);
+  await invalidateMatchCategories();
   return adminGetMatch(id);
 }
 
@@ -798,6 +810,8 @@ export async function setMatchStatus(
   } catch {
     // notification best effort
   }
+  await invalidateMatches(id);
+  await invalidateMatchCategories();
   return adminGetMatch(id);
 }
 
@@ -813,6 +827,8 @@ export async function deleteMatch(actor: MatchActor, id: string, reason = ''): P
     updatedAt: FieldValue.serverTimestamp(),
   });
   await writeMatchAudit(actor, 'match.delete', { matchId: id, previousState: { status: str(snap.data()?.status) }, newState: { status: 'archived' }, reason });
+  await invalidateMatches(id);
+  await invalidateMatchCategories();
 }
 
 /**
@@ -876,36 +892,40 @@ export async function listPublicMatches(filter: {
   cursor?: string;
   limit?: number;
 }): Promise<MatchPage> {
-  await ensureDefaultMatchData();
-  const d = db();
-  const pageSize = Math.min(Math.max(filter.limit ?? 15, 1), 50);
-  const allowedStatuses: MatchStatus[] = filter.status ? [filter.status] : ['active', 'playing', 'expired', 'success'];
-  const all = await d.collection(MATCH.matches).get();
-  const cats = await listMatchCategories(true);
-  const catMap = new Map(cats.map((c) => [c.id, c]));
-  let matches = all.docs
-    .map((doc) => withDerived(mapMatch(doc.id, doc.data(), catMap.get(str(doc.data().categoryId)) ?? null)))
-    .filter((m) => allowedStatuses.includes(m.status))
-    .filter((m) => !filter.categoryId || m.categoryId === filter.categoryId)
-    .filter((m) => !filter.competitionType || m.competitionType === filter.competitionType)
-    .filter((m) => {
-      if (!filter.q) return true;
-      const needle = filter.q.toLowerCase();
-      return m.title.toLowerCase().includes(needle) || m.categoryName.toLowerCase().includes(needle);
-    });
-  matches.sort((a, b) => (b.publishedAt ?? b.createdAt ?? '').localeCompare(a.publishedAt ?? a.createdAt ?? ''));
-  const decoded = decodeCursor(filter.cursor, (x): x is { v: 1; after: string } => typeof x === 'object' && x !== null && (x as { v?: number }).v === 1 && typeof (x as { after?: string }).after === 'string');
-  let start = 0;
-  if (decoded) {
-    const idx = matches.findIndex((m) => m.id === decoded.after);
-    start = idx >= 0 ? idx + 1 : 0;
-  }
-  const page = matches.slice(start, start + pageSize);
-  const last = page[page.length - 1];
-  return {
-    matches: page,
-    nextCursor: start + pageSize < matches.length && last ? encodeCursor({ v: 1, after: last.id }) : null,
-  };
+  // Pagination-aware cache key (one entry per filter + cursor + page size).
+  const key = `match:list:${filter.status ?? 'all'}:${filter.categoryId ?? 'all'}:${filter.competitionType ?? 'all'}:${filter.q ?? ''}:${filter.cursor ?? 'first'}:${filter.limit ?? 15}`;
+  return cached(key, { ttl: TTL.MATCH_LIST }, async () => {
+    await ensureDefaultMatchData();
+    const d = db();
+    const pageSize = Math.min(Math.max(filter.limit ?? 15, 1), 50);
+    const allowedStatuses: MatchStatus[] = filter.status ? [filter.status] : ['active', 'playing', 'expired', 'success'];
+    const all = await d.collection(MATCH.matches).get();
+    const cats = await listMatchCategories(true);
+    const catMap = new Map(cats.map((c) => [c.id, c]));
+    let matches = all.docs
+      .map((doc) => withDerived(mapMatch(doc.id, doc.data(), catMap.get(str(doc.data().categoryId)) ?? null)))
+      .filter((m) => allowedStatuses.includes(m.status))
+      .filter((m) => !filter.categoryId || m.categoryId === filter.categoryId)
+      .filter((m) => !filter.competitionType || m.competitionType === filter.competitionType)
+      .filter((m) => {
+        if (!filter.q) return true;
+        const needle = filter.q.toLowerCase();
+        return m.title.toLowerCase().includes(needle) || m.categoryName.toLowerCase().includes(needle);
+      });
+    matches.sort((a, b) => (b.publishedAt ?? b.createdAt ?? '').localeCompare(a.publishedAt ?? a.createdAt ?? ''));
+    const decoded = decodeCursor(filter.cursor, (x): x is { v: 1; after: string } => typeof x === 'object' && x !== null && (x as { v?: number }).v === 1 && typeof (x as { after?: string }).after === 'string');
+    let start = 0;
+    if (decoded) {
+      const idx = matches.findIndex((m) => m.id === decoded.after);
+      start = idx >= 0 ? idx + 1 : 0;
+    }
+    const page = matches.slice(start, start + pageSize);
+    const last = page[page.length - 1];
+    return {
+      matches: page,
+      nextCursor: start + pageSize < matches.length && last ? encodeCursor({ v: 1, after: last.id }) : null,
+    };
+  });
 }
 
 /* ------------------------------------------------------------------ */

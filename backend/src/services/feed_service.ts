@@ -262,16 +262,22 @@ export async function listFeedPosts(
   uid: string,
   options: FeedPostsQuery,
 ): Promise<FeedPostsResult> {
-  try {
-    return await queryFeedPosts(uid, options);
-  } catch (error) {
-    // While a composite index is still building (or was never created), Firestore rejects the
-    // query with FAILED_PRECONDITION. Fall back to a simple in-memory filter so the feed keeps
-    // working; the console link is logged for the operator.
-    if (!isIndexMissingError(error)) throw error;
-    logIndexMissing(error);
-    return scanFeedPosts(uid, options);
-  }
+  // Per-viewer cache (result embeds viewer-specific liked/saved state).
+  const key = `post:list:${uid}:${options.scope ?? 'all'}:${options.q ?? ''}:${options.cursor ?? 'first'}:${options.limit ?? 20}`;
+  const load = async (): Promise<FeedPostsResult> => {
+    try {
+      return await queryFeedPosts(uid, options);
+    } catch (error) {
+      // While a composite index is still building (or was never created), Firestore rejects the
+      // query with FAILED_PRECONDITION. Fall back to a simple in-memory filter so the feed keeps
+      // working; the console link is logged for the operator.
+      if (!isIndexMissingError(error)) throw error;
+      logIndexMissing(error);
+      return scanFeedPosts(uid, options);
+    }
+  };
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached(key, { ttl: TTL.POST_LIST }, load);
 }
 
 /** Detects the Firestore "index required" failure and returns the console URL if present. */

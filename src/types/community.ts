@@ -10,6 +10,11 @@ export interface ActionButton {
   label: string;
   url: string;
   style: 'primary' | 'secondary' | 'download' | 'product';
+  /** Optional safe internal destination (preferred over url). */
+  destination?: string;
+  targetId?: string;
+  visible?: boolean;
+  order?: number;
 }
 
 export interface Announcement {
@@ -34,6 +39,8 @@ export interface Announcement {
   scheduledAt: string | null;
   isPinned: boolean;
   isFeatured: boolean;
+  /** Optional relationship: feed post id that already represents this notice. */
+  linkedFeaturePostId?: string;
   commentsEnabled: boolean;
   reactionsEnabled: boolean;
   views: number;

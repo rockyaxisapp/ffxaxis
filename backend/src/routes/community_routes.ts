@@ -132,6 +132,8 @@ communityRouter.post(
     delete body.authorRole;
     const parsed = AnnouncementInputSchema.parse(body);
     const announcement = await createAnnouncement(user, parsed);
+    const { invalidateAnnouncements } = await import('../lib/cache.js');
+    await invalidateAnnouncements(announcement.id);
     res.status(201).json({ ok: true, data: { announcement } });
   }),
 );
@@ -146,6 +148,8 @@ communityRouter.patch(
     delete body.authorRole;
     const parsed = AnnouncementPatchSchema.parse(body);
     const announcement = await updateAnnouncement(user, req.params.id ?? '', parsed);
+    const { invalidateAnnouncements } = await import('../lib/cache.js');
+    await invalidateAnnouncements(announcement.id);
     res.json({ ok: true, data: { announcement } });
   }),
 );
@@ -155,6 +159,8 @@ communityRouter.delete(
   requireSession,
   asyncHandler(async (req, res) => {
     await deleteAnnouncement(actingUser(req), req.params.id ?? '');
+    const { invalidateAnnouncements } = await import('../lib/cache.js');
+    await invalidateAnnouncements(req.params.id ?? '');
     res.json({ ok: true, data: { deleted: true } });
   }),
 );

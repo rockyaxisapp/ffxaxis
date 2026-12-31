@@ -50,11 +50,38 @@ const mediaItem = z
   })
   .strict();
 
+/** Safe internal navigation destinations allowed on announcement buttons. */
+export const ANNOUNCEMENT_BUTTON_DESTINATIONS = [
+  'home',
+  'sensi_store',
+  'community',
+  'teams',
+  'matches',
+  'esports',
+  'nearby_players',
+  'find_teammates',
+  'chats',
+  'profile',
+  'match_detail',
+  'product_detail',
+  'announcement',
+] as const;
+
+export type AnnouncementButtonDestination = (typeof ANNOUNCEMENT_BUTTON_DESTINATIONS)[number];
+
 const actionButton = z
   .object({
     label: z.string().trim().min(1).max(40),
     url: linkUrl.refine((v) => v.length > 0, { message: 'Button URL is required' }),
     style: z.enum(['primary', 'secondary', 'download', 'product']).default('primary'),
+    /** Optional safe internal destination (takes precedence over `url` in the app). */
+    destination: z.enum(ANNOUNCEMENT_BUTTON_DESTINATIONS).optional(),
+    /** Optional item id for a detail destination (e.g. matchId / productId / announcementId). */
+    targetId: z.string().trim().max(128).optional(),
+    /** Visible to users (default true). */
+    visible: z.boolean().default(true),
+    /** Display order (ascending). */
+    order: z.number().int().min(0).max(999).default(0),
   })
   .strict();
 
@@ -83,6 +110,8 @@ export const AnnouncementInputSchema = z
     scheduledAt: z.string().datetime().nullable().optional(),
     isPinned: z.boolean().default(false),
     isFeatured: z.boolean().default(false),
+    /** Reliable relationship: id of a feed post that already represents this notice. */
+    linkedFeaturePostId: z.string().trim().max(128).default(''),
     commentsEnabled: z.boolean().default(true),
     reactionsEnabled: z.boolean().default(true),
   })

@@ -70,6 +70,14 @@ export interface ActionButton {
   label: string;
   url: string;
   style: 'primary' | 'secondary' | 'download' | 'product';
+  /** Optional safe internal destination (preferred over `url` in the app). */
+  destination?: string;
+  /** Optional item id for a detail destination. */
+  targetId?: string;
+  /** Whether the button is shown to users. */
+  visible: boolean;
+  /** Display order (ascending). */
+  order: number;
 }
 
 export interface Announcement {
@@ -94,6 +102,8 @@ export interface Announcement {
   scheduledAt: string | null;
   isPinned: boolean;
   isFeatured: boolean;
+  /** Reliable relationship: id of a feed post that already represents this notice. */
+  linkedFeaturePostId: string;
   commentsEnabled: boolean;
   reactionsEnabled: boolean;
   views: number;
@@ -197,8 +207,30 @@ function asButtons(value: unknown): ActionButton[] {
       style: (['primary', 'secondary', 'download', 'product'].includes(String(item.style))
         ? item.style
         : 'primary') as ActionButton['style'],
+      destination: typeof item.destination === 'string' && item.destination.length > 0 ? item.destination : undefined,
+      targetId: typeof item.targetId === 'string' && item.targetId.length > 0 ? item.targetId : undefined,
+      visible: item.visible !== false,
+      order: typeof item.order === 'number' && Number.isFinite(item.order) ? item.order : 0,
     }))
-    .filter((item) => item.label.length > 0 && item.url.length > 0);
+    .filter((item) => item.label.length > 0 && item.url.length > 0)
+    .sort((a, b) => a.order - b.order);
+}
+
+/** Public view: hide `visible: false` buttons and keep display order. */
+function publicButtons(value: unknown): ActionButton[] {
+  return asButtons(value)
+    .filter((b) => b.visible !== false)
+    .map((b) => ({ ...b }));
+}
+
+/** Removes buttons marked hidden from an announcement for public responses. */
+function stripHiddenButtons(a: Announcement): Announcement {
+  return {
+    ...a,
+    actionButtons: a.actionButtons.filter((b) => b.visible !== false),
+    downloadButtons: a.downloadButtons.filter((b) => b.visible !== false),
+    productLinks: a.productLinks.filter((b) => b.visible !== false),
+  };
 }
 
 function asLinks(value: unknown): { label: string; url: string }[] {
@@ -655,6 +687,7 @@ function mapAnnouncement(
     scheduledAt: toIso(data.scheduledAt),
     isPinned: data.isPinned === true,
     isFeatured: data.isFeatured === true,
+    linkedFeaturePostId: asString(data.linkedFeaturePostId),
     commentsEnabled: data.commentsEnabled !== false,
     reactionsEnabled: data.reactionsEnabled !== false,
     views: asNumber(data.views, 0),
@@ -693,7 +726,7 @@ export interface AnnouncementListParams {
  * Lists announcements. Published announcements are public (session required
  * by the route); drafts/scheduled only for admins.
  */
-export async function listAnnouncements(params: AnnouncementListParams = {}): Promise<{
+async function loadAnnouncements(params: AnnouncementListParams = {}): Promise<{
   announcements: Announcement[];
   nextCursor: string | null;
 }> {
@@ -739,11 +772,34 @@ export async function listAnnouncements(params: AnnouncementListParams = {}): Pr
   return { announcements: page, nextCursor };
 }
 
+/**
+ * Public listing wrapper with cache-aside. Admin views (includeAllStatuses)
+ * and searches bypass the shared public cache so drafts/scheduled are never
+ * served from it.
+ */
+export async function listAnnouncements(params: AnnouncementListParams = {}): Promise<{
+  announcements: Announcement[];
+  nextCursor: string | null;
+}> {
+  if (params.includeAllStatuses || params.search) return loadAnnouncements(params);
+  const { TTL, cached } = await import('../lib/cache.js');
+  const key = `announcement:list:public:${params.category ?? 'all'}:${params.featured ?? 'any'}:${params.cursor ?? 'first'}:${params.limit ?? 20}`;
+  return cached(key, { ttl: TTL.ANNOUNCEMENT_LIST }, async () => {
+    const result = await loadAnnouncements(params);
+    return { ...result, announcements: result.announcements.map(stripHiddenButtons) };
+  });
+}
+
 export async function getAnnouncement(id: string): Promise<Announcement | null> {
-  const doc = await firestore().collection(COMMUNITY_COLLECTIONS.messages).doc(id).get();
-  if (!doc.exists) return null;
-  const names = await categoryNames();
-  return mapAnnouncement(doc.id, doc.data() ?? {}, names.get(asString(doc.data()?.categoryId)) ?? '');
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached(`announcement:detail:${id}`, { ttl: TTL.ANNOUNCEMENT_DETAIL }, async () => {
+    const doc = await firestore().collection(COMMUNITY_COLLECTIONS.messages).doc(id).get();
+    if (!doc.exists) return null;
+    const names = await categoryNames();
+    const mapped = mapAnnouncement(doc.id, doc.data() ?? {}, names.get(asString(doc.data()?.categoryId)) ?? '');
+    // Public detail: only published notices should hide invisible buttons.
+    return mapped.status === 'published' ? stripHiddenButtons(mapped) : mapped;
+  });
 }
 
 function announcementDocument(input: AnnouncementInput, author: Awaited<ReturnType<typeof resolveAuthor>>) {
@@ -767,6 +823,7 @@ function announcementDocument(input: AnnouncementInput, author: Awaited<ReturnTy
     scheduledAt: input.scheduledAt ? Timestamp.fromDate(new Date(input.scheduledAt)) : null,
     isPinned: input.isPinned,
     isFeatured: input.isFeatured,
+    linkedFeaturePostId: input.linkedFeaturePostId ?? '',
     commentsEnabled: input.commentsEnabled,
     reactionsEnabled: input.reactionsEnabled,
   };

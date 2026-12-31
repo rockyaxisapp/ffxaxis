@@ -442,9 +442,9 @@ export default function HomeScreen() {
         ) : (
           <EmptyHint
             icon="calendar-outline"
-            text={myTeam ? 'No eligible eSports matches right now.' : 'Join a team to see eligible matches.'}
-            cta={myTeam ? 'Browse all' : 'Find a team'}
-            onCta={() => navigation.navigate(myTeam ? 'EsportsMatches' : 'EsportsTeams')}
+            text="No eSports matches open right now."
+            cta="Browse all"
+            onCta={() => navigation.navigate('EsportsMatches')}
           />
         )}
 

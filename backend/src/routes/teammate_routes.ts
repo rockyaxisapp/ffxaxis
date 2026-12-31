@@ -35,8 +35,9 @@ teammateRouter.get(
     const query = TeammateFeedQuerySchema.parse({
       cursor: req.query.cursor,
       search: req.query.search,
+      gender: req.query.gender,
     });
-    const page = await listTeammateRequests(req.session!.sub, query.cursor, query.search);
+    const page = await listTeammateRequests(req.session!.sub, query.cursor, query.search, query.gender);
     res.json({ ok: true, data: page });
   }),
 );
@@ -48,6 +49,8 @@ teammateRouter.patch(
     const requestId = TeammateRequestIdSchema.parse(req.params.id);
     const input = CreateTeammateRequestSchema.parse(req.body);
     const request = await updateMyTeammateRequest(req.session!.sub, requestId, input);
+    const { invalidateTeammateSearches } = await import('../lib/cache.js');
+    await invalidateTeammateSearches();
     res.json({ ok: true, data: { request } });
   }),
 );
@@ -58,6 +61,8 @@ teammateRouter.delete(
   asyncHandler(async (req, res) => {
     const requestId = TeammateRequestIdSchema.parse(req.params.id);
     await deleteMyTeammateRequest(req.session!.sub, requestId);
+    const { invalidateTeammateSearches } = await import('../lib/cache.js');
+    await invalidateTeammateSearches();
     res.json({ ok: true, data: { deleted: true } });
   }),
 );
@@ -68,6 +73,8 @@ teammateRouter.post(
   asyncHandler(async (req, res) => {
     const input = CreateTeammateRequestSchema.parse(req.body);
     const result = await createTeammateRequest(req.session!.sub, input);
+    const { invalidateTeammateSearches } = await import('../lib/cache.js');
+    await invalidateTeammateSearches();
     res.status(201).json({ ok: true, data: result });
   }),
 );

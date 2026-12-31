@@ -186,11 +186,18 @@ export async function setBackendSession(issued: BackendSession): Promise<void> {
     expiresAt: Date.now() + issued.sessionExpiresInMs,
     user: issued.user,
   });
+  // Scope the frontend data cache to the signed-in account.
+  const { setCacheAccount } = await import('./dataCache');
+  setCacheAccount(issued.user.uid);
 }
 
 /** Drops the local session. */
 export async function clearBackendSession(): Promise<void> {
   await persistSession(null);
+  // Account switching / logout must not expose the previous account's cache.
+  const { setCacheAccount, clearAllFrontendCache } = await import('./dataCache');
+  setCacheAccount(null);
+  await clearAllFrontendCache().catch(() => undefined);
 }
 
 /** Replaces the cached profile after a profile update. */

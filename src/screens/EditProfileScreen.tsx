@@ -146,6 +146,7 @@ export default function EditProfileScreen() {
   const [socials, setSocials] = useState<SocialLinks>({ ...EMPTY_SOCIALS, ...(profile?.socials ?? {}) });
   const [locationStatus, setLocationStatus] = useState<PrivateLocationStatus>({
     enabled: false,
+    discoverable: false,
     accuracyMeters: null,
     updatedAt: null,
   });
@@ -234,7 +235,7 @@ export default function EditProfileScreen() {
             setLocationBusy(true);
             setLocationError('');
             void removePrivatePlayerLocation()
-              .then(() => setLocationStatus({ enabled: false, accuracyMeters: null, updatedAt: null }))
+              .then(() => setLocationStatus({ enabled: false, discoverable: false, accuracyMeters: null, updatedAt: null }))
               .catch((err) => setLocationError(err instanceof Error ? err.message : 'Could not remove your location.'))
               .finally(() => setLocationBusy(false));
           },

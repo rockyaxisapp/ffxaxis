@@ -188,47 +188,62 @@ export async function listTeammateRequests(
   viewerUid: string,
   cursorValue?: string,
   searchValue?: string,
+  genderValue?: string,
 ): Promise<TeammateRequestPage> {
-  const db = firestore();
-  const nowMs = Date.now();
-  const now = Timestamp.fromMillis(nowMs);
-  const search = searchValue?.trim().toLowerCase() ?? '';
-  const scope = `feed:${search}`;
-  let query = db.collection(TEAMMATE_POSTS)
-    .where('expiresAt', '>', now)
-    .orderBy('expiresAt', 'desc')
-    .orderBy('createdAt', 'desc')
-    .orderBy(FieldPath.documentId(), 'desc');
+  const { TTL, cached } = await import('../lib/cache.js');
+  const gender = (genderValue ?? '').trim().toLowerCase();
+  const cacheKey = `teammates:${viewerUid}:feed:${searchValue ?? ''}:${gender}:${cursorValue ?? 'first'}`;
+  // Cache-aside per viewer (the response includes per-viewer cooldown nextAllowedAt).
+  return cached(cacheKey, { ttl: TTL.TEAMMATE_SEARCH }, async () => {
+    const db = firestore();
+    const nowMs = Date.now();
+    const now = Timestamp.fromMillis(nowMs);
+    const search = searchValue?.trim().toLowerCase() ?? '';
+    const scope = `feed:${search}:${gender}`;
+    let query = db.collection(TEAMMATE_POSTS)
+      .where('expiresAt', '>', now)
+      .orderBy('expiresAt', 'desc')
+      .orderBy('createdAt', 'desc')
+      .orderBy(FieldPath.documentId(), 'desc');
 
-  if (search) query = query.where('creatorSearchTokens', 'array-contains', search);
+    if (search) query = query.where('creatorSearchTokens', 'array-contains', search);
 
-  if (cursorValue) {
-    const cursor = decodeCursor(cursorValue, scope);
-    query = query.startAfter(
-      Timestamp.fromMillis(cursor.expiresAtMs),
-      Timestamp.fromMillis(cursor.createdAtMs),
-      cursor.id,
+    if (cursorValue) {
+      const cursor = decodeCursor(cursorValue, scope);
+      query = query.startAfter(
+        Timestamp.fromMillis(cursor.expiresAtMs),
+        Timestamp.fromMillis(cursor.createdAtMs),
+        cursor.id,
+      );
+    }
+
+    const [snapshot, limitSnapshot] = await Promise.all([
+      query.limit(PAGE_SIZE + 1).get(),
+      db.collection(POST_LIMITS).doc(viewerUid).get(),
+    ]);
+    let docs = snapshot.docs.slice(0, PAGE_SIZE);
+    // Optional gender preference filter (normalised against creator gender).
+    if (gender) {
+      const wanted = gender === 'prefer_not_to_say' ? 'prefer not to say' : gender;
+      docs = docs.filter((doc) => {
+        const g = String((doc.data().creator as Record<string, unknown> | undefined)?.gender ?? '').toLowerCase();
+        return g === wanted || g === gender;
+      });
+    }
+    const requests = await restoreLegacyCreatorGameDetails(
+      docs.map((doc) => mapTeammateRequest(doc.id, doc.data())),
     );
-  }
+    const lastLimit = limitSnapshot.data()?.lastCreatedAt;
+    const nextAllowedAtMs = getTeammateNextAllowedAt(lastLimit, nowMs);
 
-  const [snapshot, limitSnapshot] = await Promise.all([
-    query.limit(PAGE_SIZE + 1).get(),
-    db.collection(POST_LIMITS).doc(viewerUid).get(),
-  ]);
-  const docs = snapshot.docs.slice(0, PAGE_SIZE);
-  const requests = await restoreLegacyCreatorGameDetails(
-    docs.map((doc) => mapTeammateRequest(doc.id, doc.data())),
-  );
-  const lastLimit = limitSnapshot.data()?.lastCreatedAt;
-  const nextAllowedAtMs = getTeammateNextAllowedAt(lastLimit, nowMs);
-
-  return {
-    requests,
-    nextCursor: snapshot.docs.length > PAGE_SIZE && requests.length
-      ? encodeCursor(requests[requests.length - 1]!, scope)
-      : null,
-    nextAllowedAt: nextAllowedAtMs === null ? null : new Date(nextAllowedAtMs).toISOString(),
-  };
+    return {
+      requests,
+      nextCursor: snapshot.docs.length > PAGE_SIZE && requests.length
+        ? encodeCursor(requests[requests.length - 1]!, scope)
+        : null,
+      nextAllowedAt: nextAllowedAtMs === null ? null : new Date(nextAllowedAtMs).toISOString(),
+    };
+  });
 }
 
 export async function listMyTeammateRequests(

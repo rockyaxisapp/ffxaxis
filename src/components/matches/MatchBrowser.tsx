@@ -385,9 +385,10 @@ export function MatchBrowser({
           })}
         </View>
 
-        {/* eSports category row — just below status tabs. The user's own team category is
-            auto-selected; other categories can be browsed but do not grant registration. */}
-        {classification === 'esports' && (!teamLoaded || myTeams.length > 0) ? (
+        {/* eSports category row — just below status tabs. Browsing is always allowed,
+            even with no team. The user's own team category (when they have one) is
+            auto-selected; other categories can be browsed but may not grant registration. */}
+        {classification === 'esports' ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
             {ESPORTS_CATEGORIES.map((c) => {
               const active = filters.categoryId === c.id;
@@ -425,7 +426,7 @@ export function MatchBrowser({
             </View>
             <Text style={styles.emptyTitle}>Join or create a team to play</Text>
             <Text style={styles.emptyText}>
-              eSports matches are filtered by your team&apos;s rank. You need an active team to see eligible matches and register.
+              You can browse every eSports match below. To register, you&apos;ll need an active team whose category matches the match.
             </Text>
             <Pressable
               onPress={() => navigation.navigate('EsportsTeams')}

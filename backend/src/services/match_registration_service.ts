@@ -7,7 +7,9 @@ import { sendCommunityNotification } from './community_notifications.js';
 import { getPublicPlayerProfile } from './player_search.js';
 import {
   MATCH,
+  DEFAULT_MATCH_CONFLICT_WINDOW_MINUTES,
   db,
+  matchStartsAtMs,
   num,
   nowIso,
   str,
@@ -18,6 +20,31 @@ import {
 import { describeEligibility } from './match_eligibility_text.js';
 import { getMatchView, listMatchCategories, type MatchView } from './match_service.js';
 import type { CredentialsInput } from '../schemas/match_schemas.js';
+
+/* ------------------------------------------------------------------ */
+/* Time conflict window (configurable via env, default 60 minutes)    */
+/* ------------------------------------------------------------------ */
+
+export function matchConflictWindowMs(): number {
+  const raw = process.env.MATCH_CONFLICT_WINDOW_MINUTES;
+  const minutes = raw ? Number(raw) : NaN;
+  const effective = Number.isFinite(minutes) && minutes >= 0 ? minutes : DEFAULT_MATCH_CONFLICT_WINDOW_MINUTES;
+  return effective * 60 * 1000;
+}
+
+/** Returns the conflicting registration, or null when there is no time conflict. */
+export function hasTimeConflict(
+  targetStartsAt: number | null,
+  others: { matchId: string; startsAt: number | null }[],
+): { matchId: string } | null {
+  if (targetStartsAt === null) return null;
+  const windowMs = matchConflictWindowMs();
+  for (const other of others) {
+    if (other.startsAt === null) continue;
+    if (Math.abs(other.startsAt - targetStartsAt) <= windowMs) return { matchId: other.matchId };
+  }
+  return null;
+}
 
 /* ------------------------------------------------------------------ */
 /* Team helpers (reuse the existing Team System)                       */
@@ -448,6 +475,13 @@ export async function registerTeamForMatch(uid: string, matchId: string, inviteT
   }
   const el = evaluateEligibility(match, team);
   if (!el.eligible) throw new ApiError(403, 'not_eligible', el.reason ?? 'Your team is not eligible for this match.');
+  // Admin team punishments: block registration while an active restriction exists.
+  {
+    const { assertTeamNotPunished } = await import('./team_restrictions.js');
+    await assertTeamNotPunished(team.teamId, 'no_register', 'register for matches');
+    await assertTeamNotPunished(team.teamId, 'no_leave_or_modify', 'register for matches');
+    await assertTeamNotPunished(team.teamId, 'team_readonly', 'register for matches');
+  }
   if (!match.registrationOpen) {
     throw new ApiError(409, 'registration_closed', match.status !== 'active' ? 'Registration is closed for this match.' : 'Registration is not open right now.');
   }
@@ -463,16 +497,56 @@ export async function registerTeamForMatch(uid: string, matchId: string, inviteT
 
   await d.runTransaction(async (tx) => {
     // All reads before writes.
-    const [matchSnap, regSnap, confirmedRegs] = await Promise.all([
+    const [matchSnap, regSnap, confirmedRegs, teamLockSnap, teamRegsSnap] = await Promise.all([
       tx.get(matchRef),
       tx.get(regRef),
       tx.get(d.collection(MATCH.registrations).where('matchId', '==', matchId).where('status', '==', 'confirmed')),
+      // Per-team conflict lock: serializes concurrent registrations so two
+      // simultaneous requests cannot both pass the time-conflict check.
+      tx.get(d.collection('matchTeamRegistrationLocks').doc(team.teamId)),
+      tx.get(d.collection(MATCH.registrations).where('teamId', '==', team.teamId)),
     ]);
     if (!matchSnap.exists) throw new ApiError(404, 'match_not_found', 'Match not found');
     const data = matchSnap.data() ?? {};
     if (str(data.status) !== 'active') throw new ApiError(409, 'registration_closed', 'This match is not accepting registrations.');
     if (str(data.registrationType, 'team') === 'individual') {
       throw new ApiError(409, 'registration_type_mismatch', 'This match uses individual registration.');
+    }
+    // Time-conflict check: the team cannot join two matches with (nearly) the
+    // same start time. Existing active registrations are read transactionally
+    // and validated against this match's schedule.
+    {
+      const thisStartsAt = matchStartsAtMs({ matchDate: toIso(data.schedule?.matchDate), startTime: str(data.schedule?.startTime) });
+      const others = teamRegsSnap.docs
+        .filter((doc) => doc.id !== regRef.id)
+        .map((doc) => ({ matchId: str(doc.data().matchId), status: str(doc.data().status) }))
+        .filter((r) => r.matchId && r.matchId !== matchId && !['cancelled', 'rejected', 'disqualified'].includes(r.status));
+      if (others.length > 0 && thisStartsAt !== null) {
+        const otherMatches = await tx.getAll(...others.map((r) => d.collection(MATCH.matches).doc(r.matchId)));
+        const conflictCandidates = otherMatches
+          .filter((m) => m.exists)
+          .map((m) => ({
+            matchId: m.id,
+            startsAt: matchStartsAtMs({ matchDate: toIso(m.data()?.schedule?.matchDate), startTime: str(m.data()?.schedule?.startTime) }),
+            title: str(m.data()?.title),
+          }));
+        const conflict = hasTimeConflict(thisStartsAt, conflictCandidates);
+        if (conflict) {
+          const other = conflictCandidates.find((c) => c.matchId === conflict.matchId);
+          throw new ApiError(
+            409,
+            'match_time_conflict',
+            `Your team is already registered for “${other?.title || 'another match'}” at a similar time. Leave that match before joining this one.`,
+            { conflictMatchId: conflict.matchId },
+          );
+        }
+      }
+      // Touch the per-team lock doc so concurrent registrations serialize on it.
+      tx.set(d.collection('matchTeamRegistrationLocks').doc(team.teamId), {
+        teamId: team.teamId,
+        lastMatchId: matchId,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
     }
     const closesAt = toIso(data.capacity?.registrationClosesAt);
     if (closesAt && Date.parse(closesAt) <= Date.now()) {

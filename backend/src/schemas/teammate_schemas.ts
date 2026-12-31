@@ -12,9 +12,13 @@ export const CreateTeammateRequestSchema = z.object({
   requirements: z.string().trim().max(500).default(''),
 }).strict();
 
+export const TEAMMATE_GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'] as const;
+
 export const TeammateFeedQuerySchema = z.object({
   search: z.string().trim().min(2).max(100).optional(),
   cursor: z.string().trim().max(1024).optional(),
+  /** Optional gender preference for the teammates the user wants to find. */
+  gender: z.enum(TEAMMATE_GENDERS).optional(),
 }).strict();
 
 export const TeammateMineQuerySchema = z.object({

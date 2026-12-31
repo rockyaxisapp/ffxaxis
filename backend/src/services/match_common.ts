@@ -64,6 +64,18 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
+/** Default window (minutes) within which two matches are treated as a time conflict. */
+export const DEFAULT_MATCH_CONFLICT_WINDOW_MINUTES = 60;
+
+/** Parses a match schedule into a start timestamp (NPT), or null when unparseable. */
+export function matchStartsAtMs(schedule: {
+  matchDate: string | null;
+  startTime: string;
+}): number | null {
+  const { startsAt } = scheduleState(schedule);
+  return startsAt ? startsAt.getTime() : null;
+}
+
 /** Computes the next status when a match expires/completes based on its schedule. */
 export function scheduleState(schedule: { matchDate: string | null; startTime: string }): {
   startsAt: Date | null;

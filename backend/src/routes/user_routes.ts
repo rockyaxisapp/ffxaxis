@@ -10,6 +10,7 @@ import { ApiError } from '../lib/errors.js';
 import { asyncHandler } from '../lib/async_handler.js';
 import { getEnv } from '../lib/env.js';
 import { isCloudinaryConfigured } from '../lib/media.js';
+import { rateLimit } from '../lib/rate_limit.js';
 import { requireSession } from '../middleware/auth.js';
 import {
   CreateUserProfileSchema,
@@ -27,6 +28,7 @@ import {
   isUsernameAvailable,
   removePrivatePlayerLocation,
   savePrivatePlayerLocation,
+  setNearbyDiscoverability,
   updateUserProfile,
 } from '../services/user_service.js';
 import { getPublicPlayerProfile, searchPlayers } from '../services/player_search.js';
@@ -125,10 +127,20 @@ userRouter.get(
   }),
 );
 
+/* ---------- rate limiter for nearby discovery (privacy abuse protection) ---------- */
+const nearbyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { ok: false, error: { code: 'rate_limited', message: 'Too many nearby searches. Please wait a moment.' } },
+});
+
 /** GET /api/players/nearby — finds opted-in players within 10 km. */
 userRouter.get(
   '/players/nearby',
   requireSession,
+  nearbyLimiter,
   asyncHandler(async (req, res) => {
     const rawCursor = req.query.cursor;
     if (rawCursor !== undefined && typeof rawCursor !== 'string') {
@@ -231,23 +243,43 @@ userRouter.get(
   }),
 );
 
-/** POST /api/me/location — stores exact coordinates in a private backend record. */
+/** POST /api/me/location — stores APPROXIMATE coordinates in a private backend record. */
 userRouter.post(
   '/me/location',
   requireSession,
   asyncHandler(async (req, res) => {
     const input = PreciseLocationSchema.parse(req.body);
     const location = await savePrivatePlayerLocation(req.session!.sub, input);
+    const { invalidateNearbyPlayers } = await import('../lib/cache.js');
+    await invalidateNearbyPlayers();
     res.json({ ok: true, data: { location } });
   }),
 );
 
-/** DELETE /api/me/location — disables nearby matching for this user. */
+/** PATCH /api/me/location — enable/disable Nearby Players discoverability. */
+userRouter.patch(
+  '/me/location',
+  requireSession,
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as { discoverable?: unknown };
+    if (typeof body.discoverable !== 'boolean') {
+      throw new ApiError(400, 'invalid_discoverability', 'discoverable must be true or false');
+    }
+    const location = await setNearbyDiscoverability(req.session!.sub, body.discoverable);
+    const { invalidateNearbyPlayers } = await import('../lib/cache.js');
+    await invalidateNearbyPlayers();
+    res.json({ ok: true, data: { location } });
+  }),
+);
+
+/** DELETE /api/me/location — removes the saved location and disables nearby matching. */
 userRouter.delete(
   '/me/location',
   requireSession,
   asyncHandler(async (req, res) => {
     await removePrivatePlayerLocation(req.session!.sub);
+    const { invalidateNearbyPlayers } = await import('../lib/cache.js');
+    await invalidateNearbyPlayers();
     res.json({ ok: true, data: { removed: true } });
   }),
 );
@@ -262,6 +294,11 @@ userRouter.patch(
     if (!profile) {
       throw new ApiError(404, 'user_not_found', 'User profile does not exist');
     }
+    // Profile changes must propagate to cached team/match/community data immediately.
+    const { invalidateProfile } = await import('../lib/cache.js');
+    await invalidateProfile(req.session!.sub);
+    const { invalidatePlayerViewCache } = await import('../services/esports_service.js');
+    invalidatePlayerViewCache(req.session!.sub);
     res.json({ ok: true, data: { user: profile } });
   }),
 );

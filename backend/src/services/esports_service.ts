@@ -10,6 +10,7 @@ import {
 } from 'firebase-admin/firestore';
 
 import { ApiError } from '../lib/errors.js';
+import { TTL, cached, invalidateProfile, invalidateTeamCategories, invalidateTeams } from '../lib/cache.js';
 import { firestore } from '../lib/firebase.js';
 import type {
   AdminPromoteSchema,
@@ -20,6 +21,20 @@ import type {
 } from '../schemas/esports_schemas.js';
 import { INVITATION_TTL_HOURS } from '../schemas/esports_schemas.js';
 import { getPublicPlayerProfile, type PublicPlayerProfile } from './player_search.js';
+import {
+  assertTeamNotLockedByMatch,
+  assertTeamNotPunished,
+  createTeamPunishment,
+  extendTeamPunishment,
+  getActiveTeamPunishments,
+  getTeamActiveMatchLocks,
+  getTeamName,
+  listAllTeamPunishments,
+  listTeamPunishments,
+  revokeTeamPunishment,
+  type PunishmentType,
+  type TeamPunishmentView,
+} from './team_restrictions.js';
 import type { z } from 'zod';
 
 export const ESPORTS = {
@@ -677,16 +692,19 @@ export async function listTeamsInCategory(
   cursorValue?: string,
   limit = TEAM_PAGE_SIZE,
 ): Promise<{ teams: TeamCardView[]; nextCursor: string | null; category: CategoryView }> {
-  await ensureDefaultCategories();
-  const category = await getCategoryView(categoryId);
-  if (!category || !category.isActive) {
-    throw new ApiError(404, 'category_not_found', 'This team section is not available');
-  }
-  const db = firestore();
-  const base = db
-    .collection(ESPORTS.teams)
-    .where('categoryId', '==', categoryId)
-    .where('status', '==', 'active');
+  // Pagination-aware cache: one entry per category + cursor + page size.
+  const key = `team:list:${categoryId}:${cursorValue ?? 'first'}:${limit}`;
+  return cached(key, { ttl: TTL.TEAM_LIST }, async () => {
+    await ensureDefaultCategories();
+    const category = await getCategoryView(categoryId);
+    if (!category || !category.isActive) {
+      throw new ApiError(404, 'category_not_found', 'This team section is not available');
+    }
+    const db = firestore();
+    const base = db
+      .collection(ESPORTS.teams)
+      .where('categoryId', '==', categoryId)
+      .where('status', '==', 'active');
 
   const cursor = decodeCursor(cursorValue, isTeamCursor);
   const pageSize = Math.min(Math.max(limit, 1), 50);
@@ -738,6 +756,7 @@ export async function listTeamsInCategory(
       : null;
 
   return { teams: await hydrateTeams(teams), nextCursor, category };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1036,6 +1055,10 @@ export async function updateMyTeam(
   patch: z.infer<typeof UpdateTeamSchema>,
 ): Promise<MyTeamView> {
   const { teamId } = await requireLeaderTeam(uid);
+  // Team locked by an active/playing registered match — details that affect the
+  // registered team cannot be changed until the match leaves active/playing.
+  await assertTeamNotLockedByMatch(teamId, 'change team details');
+  await assertTeamNotPunished(teamId, 'no_leave_or_modify', 'change team details');
   const update: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp() };
   if (patch.name !== undefined) update.name = patch.name;
   if (patch.bio !== undefined) update.bio = patch.bio;
@@ -1047,11 +1070,17 @@ export async function updateMyTeam(
   }
   const { team } = await getMyTeam(uid);
   if (!team) throw new ApiError(404, 'team_not_found', 'Team not found');
+  await invalidateTeams(teamId);
+  await invalidateTeamCategories();
   return team;
 }
 
 export async function deleteMyTeam(uid: string, reason = ''): Promise<void> {
   const { teamId, teamDoc } = await requireLeaderTeam(uid);
+  // Registered for an active/playing match → the team cannot be deleted.
+  await assertTeamNotLockedByMatch(teamId, 'delete the team');
+  await assertTeamNotPunished(teamId, 'no_delete', 'delete the team');
+  await assertTeamNotPunished(teamId, 'no_leave_or_modify', 'delete the team');
   const db = firestore();
   const now = FieldValue.serverTimestamp();
 
@@ -1220,6 +1249,67 @@ export async function sendInvitation(
   return view!;
 }
 
+/**
+ * Resends an invitation that is expired, rejected or cancelled by resetting it
+ * back to `pending` with a fresh expiry (same invitation document is reused).
+ * Prevents duplicate active invitations — a still-pending invite cannot be
+ * resent (use the send flow instead after it expires or is resolved).
+ */
+export async function resendInvitation(
+  leaderUid: string,
+  invitationId: string,
+): Promise<InvitationView> {
+  const { teamId } = await requireLeaderTeam(leaderUid);
+  const db = firestore();
+  const ref = db.collection(ESPORTS.invitations).doc(invitationId);
+  const nowMs = Date.now();
+  const expiresAt = Timestamp.fromMillis(nowMs + INVITATION_TTL_HOURS * 60 * 60 * 1000);
+  const data = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new ApiError(404, 'invitation_not_found', 'Invitation not found');
+    const d = snap.data() ?? {};
+    if (str(d.teamId) !== teamId) throw new ApiError(403, 'forbidden', 'You can only resend invitations for your team');
+    const status = str(d.status);
+    if (status === 'pending' && !isExpired(d)) {
+      throw new ApiError(409, 'invite_exists', 'This invitation is already pending');
+    }
+    if (status === 'accepted') {
+      throw new ApiError(409, 'invitation_resolved', 'This invitation was already accepted');
+    }
+    const invitedUid = str(d.invitedUid);
+    // Re-check eligibility + team capacity before reactivating the invitation.
+    const [userSnap, membersSnap, pendingForUser] = await Promise.all([
+      tx.get(db.collection('users').doc(invitedUid)),
+      tx.get(db.collection(ESPORTS.members).where('teamId', '==', teamId)),
+      tx.get(db.collection(ESPORTS.invitations).where('invitedUid', '==', invitedUid).where('status', '==', 'pending')),
+    ]);
+    const user = userSnap.exists ? mapRawUser(invitedUid, userSnap.data() ?? {}) : null;
+    const problem = eligibilityProblem(user, false);
+    if (problem) throw new ApiError(422, 'player_ineligible', `This player cannot be invited: ${problem}`);
+    const activeMembers = membersSnap.docs.map((doc) => mapMember(doc.id, doc.data())).filter((m) => m.status === 'active');
+    if (activeMembers.some((m) => m.uid === invitedUid)) throw new ApiError(409, 'already_member', 'This player is already in your team');
+    if (activeMembers.length >= TEAM_SIZE) throw new ApiError(409, 'team_full', 'Your team already has four players.');
+    const otherPending = pendingForUser.docs.find((doc) => {
+      if (doc.id === invitationId) return false;
+      const exp = toIso(doc.data().expiresAt);
+      return !exp || Date.parse(exp) > nowMs;
+    });
+    if (otherPending) {
+      throw new ApiError(409, 'invite_exists', 'This player already has another pending invitation');
+    }
+    tx.update(ref, {
+      status: 'pending',
+      createdAt: FieldValue.serverTimestamp(),
+      expiresAt,
+      resolvedAt: null,
+      resendCount: (num(d.resendCount) ?? 0) + 1,
+    });
+    return { ...d, status: 'pending', createdAt: new Date().toISOString(), expiresAt: expiresAt.toDate().toISOString(), resolvedAt: null };
+  });
+  const [view] = await hydrateInvitations([mapInvitation(invitationId, data)], [data]);
+  return view!;
+}
+
 export async function listTeamInvitations(leaderUid: string): Promise<InvitationView[]> {
   const membership = await findActiveMembership(leaderUid);
   if (!membership) throw new ApiError(403, 'forbidden', 'You are not part of an active team');
@@ -1287,6 +1377,20 @@ async function resolveInvitation(
     const settings = await getTeamSettings();
     if (!settings.teamJoiningEnabled) {
       throw new ApiError(409, 'team_joining_disabled', 'Joining teams is currently disabled by FFx Axis admins');
+    }
+    // A team registered for an active/playing match cannot accept new members.
+    const invitePreview = await db.collection(ESPORTS.invitations).doc(invitationId).get().catch(() => null);
+    const lockedTeamId = invitePreview?.exists ? str(invitePreview.data()?.teamId) : '';
+    if (lockedTeamId) {
+      const locks = await getTeamActiveMatchLocks(lockedTeamId);
+      if (locks.length > 0) {
+        throw new ApiError(
+          409,
+          'team_locked',
+          'This team is registered for an active match and cannot accept new members right now.',
+          { matches: locks.map((l) => ({ matchId: l.matchId, title: l.title, status: l.status })) },
+        );
+      }
     }
   }
   const inviteRef = db.collection(ESPORTS.invitations).doc(invitationId);
@@ -1374,6 +1478,9 @@ export async function rejectInvitation(uid: string, invitationId: string): Promi
 
 export async function removeMember(leaderUid: string, memberUid: string, reason = ''): Promise<void> {
   const { teamId } = await requireLeaderTeam(leaderUid);
+  // Locked by an active match / punished → members cannot be removed or replaced.
+  await assertTeamNotLockedByMatch(teamId, 'remove or replace members');
+  await assertTeamNotPunished(teamId, 'no_leave_or_modify', 'remove or replace members');
   const db = firestore();
   await db.runTransaction(async (tx) => {
     if (memberUid === leaderUid) throw new ApiError(400, 'cannot_remove_leader', 'The team leader cannot be removed. Delete the team or transfer leadership.');
@@ -1463,6 +1570,21 @@ async function writeAudit(
     reason: entry.reason ?? '',
     createdAt: FieldValue.serverTimestamp(),
   }).catch((err) => console.warn('[esports] audit write failed', err));
+}
+
+/** Public audit writer for routes that live outside this module. */
+export async function writeAuditEntry(
+  actor: Actor,
+  action: string,
+  entry: {
+    teamId?: string | null;
+    targetId?: string | null;
+    previousState?: unknown;
+    newState?: unknown;
+    reason?: string;
+  },
+): Promise<void> {
+  return writeAudit(actor, action, entry);
 }
 
 export async function listAuditLogs(limit = 50): Promise<AuditLogView[]> {
@@ -2317,6 +2439,9 @@ export async function leaveMyTeam(
   const membership = await findActiveMembership(uid);
   if (!membership) throw new ApiError(404, 'not_in_team', 'You are not part of an active team');
   const { teamId } = membership;
+  // Locked by an active match / punished → nobody can leave.
+  await assertTeamNotLockedByMatch(teamId, 'leave the team');
+  await assertTeamNotPunished(teamId, 'no_leave_or_modify', 'leave the team');
   const now = FieldValue.serverTimestamp();
   const reason = (input.reason ?? '').trim();
 

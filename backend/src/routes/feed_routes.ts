@@ -111,6 +111,8 @@ feedRouter.post(
       req.session!.displayName ?? '',
       input,
     );
+    const { invalidatePosts } = await import('../lib/cache.js');
+    await invalidatePosts();
     res.status(201).json({ ok: true, data: { post: result.post, nextPostAt: null } });
   }),
 );
@@ -121,6 +123,8 @@ feedRouter.patch(
     const id = FeedPostIdSchema.parse(req.params.id ?? '');
     const patch = FeedPostUpdateSchema.parse(req.body);
     const post = await updateFeedPost(req.session!.sub, id, patch);
+    const { invalidatePosts } = await import('../lib/cache.js');
+    await invalidatePosts(id);
     res.json({ ok: true, data: { post } });
   }),
 );
@@ -130,6 +134,8 @@ feedRouter.delete(
   asyncHandler(async (req, res) => {
     const id = FeedPostIdSchema.parse(req.params.id ?? '');
     await deleteFeedPost(req.session!.sub, id);
+    const { invalidatePosts } = await import('../lib/cache.js');
+    await invalidatePosts(id);
     res.json({ ok: true, data: { deleted: true } });
   }),
 );

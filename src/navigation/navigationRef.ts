@@ -55,3 +55,34 @@ export function navigateToNotificationPreferences(): boolean {
   navigationRef.navigate('Main', { screen: 'NotificationPreferences' } as never);
   return true;
 }
+
+/**
+ * Safe internal navigation for a release-note `link` (allow-listed in the
+ * backend schema). Unknown destinations simply do nothing.
+ */
+export function navigateToReleaseLink(link: string, targetId?: string): boolean {
+  if (!navigationRef.isReady()) return false;
+  const go = (screen: string, params?: Record<string, unknown>) => {
+    navigationRef.navigate('Main', { screen, params } as never);
+    return true;
+  };
+  switch (link) {
+    case 'nearby_players':
+      return go('NearbyPlayers');
+    case 'matches':
+      return go('EsportsMatches');
+    case 'esports':
+      return go('CompetitiveMatches');
+    case 'community':
+      return go('PostsFeed', { initialScope: 'all' });
+    case 'teams':
+      return go('EsportsTeams');
+    case 'chats':
+      return navigationRef.navigate('Main', { screen: 'MainTabs', params: { screen: 'ChatsTab' } } as never) ?? true;
+    case 'home':
+      return navigationRef.navigate('Main', { screen: 'MainTabs', params: { screen: 'HomeTab' } } as never) ?? true;
+    default:
+      if (targetId && link === 'match_detail') return go('MatchDetail', { matchId: targetId });
+      return false;
+  }
+}

@@ -143,6 +143,10 @@ export interface MyMatchEntry {
   match: MatchSummary;
   registration: MatchRegistrationView | null;
   canViewCredentials: boolean;
+  /** Released room credentials (authorized users only; null otherwise). */
+  roomId?: string | null;
+  roomPassword?: string | null;
+  credentialsReleased?: boolean;
 }
 
 export interface MatchCredentialsStatus {

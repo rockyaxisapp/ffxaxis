@@ -30,6 +30,14 @@ const EnvSchema = z.object({
   LIVEKIT_API_SECRET: z.string().optional(),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
+  /** Super-admin identifiers (comma-separated emails/uids) allowed to assign/revoke admin roles. */
+  SUPER_ADMIN_EMAILS: z.string().default(''),
+  /** Primary super-admin uid/email that can never be revoked or demoted. */
+  PRIMARY_SUPER_ADMIN: z.string().default(''),
+  /** Redis connection URL (e.g. redis://:password@host:6379). Optional — cache falls back to memory. */
+  REDIS_URL: z.string().optional(),
+  /** Toggle backend caching (default true; set CACHE_ENABLED=false to disable). */
+  CACHE_ENABLED: z.string().default('true'),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
