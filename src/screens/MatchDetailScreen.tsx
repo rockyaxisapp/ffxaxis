@@ -246,6 +246,8 @@ export default function MatchDetailScreen() {
       await cancelMatchRegistration(match.id);
       showToast('You left the match');
       await load(true);
+      // Navigate to MyMatches to refresh the my-matches list and remove the cancelled match
+      navigation.navigate('MyMatches');
     } catch (err) {
       showDialog('Could not leave match', err instanceof Error ? err.message : 'Please try again.');
     } finally {

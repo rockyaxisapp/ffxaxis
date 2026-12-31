@@ -299,7 +299,7 @@ function TeamRequestCard({
           <Ionicons name="person-outline" size={15} color={colors.primaryBright} />
           <Text style={styles.secondaryActionText}>View Profile</Text>
         </Pressable>
-        {own && canManage ? (
+        {own ? (
           <View style={styles.manageActions}>
             <Pressable
               onPress={onEdit}
@@ -322,10 +322,6 @@ function TeamRequestCard({
                 : <Ionicons name="trash-outline" size={16} color={colors.danger} />}
               <Text style={styles.deleteButtonText}>Delete</Text>
             </Pressable>
-          </View>
-        ) : own ? (
-          <View style={styles.ownBadge}>
-            <Text style={styles.ownBadgeText}>YOUR POST</Text>
           </View>
         ) : (
           <Pressable

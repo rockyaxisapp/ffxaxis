@@ -149,15 +149,9 @@ export default function ConversationScreen() {
   }, [conversationId]);
 
   useEffect(() => {
-    let cancelled = false;
-    const run = async () => {
-      await load();
-      if (cancelled) return;
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
+    void load();
+    // No cancelled flag — load() is idempotent and the subscription
+    // is managed separately in the realtime listener below.
   }, [load]);
 
   // Group info (for header menu / calls).

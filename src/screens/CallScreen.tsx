@@ -76,10 +76,11 @@ export default function CallScreen() {
   const leave = useCallback(
     async (action: 'reject' | 'end') => {
       await callAction(callId, action).catch(() => undefined);
+      // Do NOT automatically navigate away - let the call continue in background
+      // or handle exit explicitly. Just cleanup the provider handle.
       await cleanup();
-      navigation.goBack();
     },
-    [callId, cleanup, navigation],
+    [callId, cleanup],
   );
 
   /** Joins the LiveKit room once we have a token + permissions. */
@@ -112,7 +113,8 @@ export default function CallScreen() {
             onDisconnected: () => {
               if (mountedRef.current) {
                 setPhase('ended');
-                navigation.goBack();
+                // Do NOT auto-navigate - call continues in background
+                // navigation.goBack();
               }
             },
           },
@@ -180,7 +182,9 @@ export default function CallScreen() {
   const toggleCamera = async () => {
     const next = !cameraOn;
     setCameraOn(next);
-    await handleRef.current?.setCameraEnabled(next).catch(() => undefined);
+    if (handleRef.current) {
+      await handleRef.current.setCameraEnabled(next).catch(() => undefined);
+    }
   };
   const toggleSpeaker = async () => {
     const next = !speakerOn;
