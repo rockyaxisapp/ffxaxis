@@ -1,0 +1,7 @@
+# Local build output / deps
+.next
+node_modules
+.env.local
+
+# Not needed at runtime
+*.md

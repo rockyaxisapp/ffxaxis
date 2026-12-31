@@ -72,8 +72,9 @@ function New-AdaptiveForeground([int]$size, [string]$relPath, [double]$scaleFact
 }
 
 # Android adaptive foreground (432) + pre-masked legacy icons for each density
-# 0.60 = artwork fits fully inside the 66dp safe zone of the 108dp canvas.
-New-AdaptiveForeground 432 'assets/android-icon-foreground.png' 0.60
+# 0.78 = artwork's own rounded border aligns with the launcher's visible edge (72dp of
+# the 108dp canvas = 66.7%); the full logo/artwork is shown, not clipped away.
+New-AdaptiveForeground 432 'assets/android-icon-foreground.png' 0.78
 
 # Adaptive background: brand dark blue gradient-ish solid color with subtle glow (matches icon background)
 function New-AdaptiveBackground([int]$size, [string]$relPath) {
@@ -154,7 +155,7 @@ foreach ($d in $densities) {
   # Also refresh the adaptive foreground/background/monochrome bitmaps for each density.
   # Foreground layer is 108dp: mdpi 108, hdpi 162, xhdpi 216, xxhdpi 324, xxxhdpi 432.
   $fg = [int][Math]::Round($s * 2.25)
-  New-AdaptiveForeground $fg ("android/app/src/main/res/{0}/ic_launcher_foreground.png" -f $d.name) 0.60
+  New-AdaptiveForeground $fg ("android/app/src/main/res/{0}/ic_launcher_foreground.png" -f $d.name) 0.78
   New-AdaptiveBackground $fg ("android/app/src/main/res/{0}/ic_launcher_background.png" -f $d.name)
   New-Monochrome $fg ("android/app/src/main/res/{0}/ic_launcher_monochrome.png" -f $d.name)
 }

@@ -10,6 +10,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ImageBackground, StyleSheet } from 'react-native';
 
 import { useAuth } from '../hooks/useAuth';
+import SplashScreen from '../screens/SplashScreen';
 import ProfileSetupScreen from '../screens/ProfileSetupScreen';
 import ProfileLoadErrorScreen from '../screens/ProfileLoadErrorScreen';
 import { AuthStack } from './AuthStack';
@@ -283,7 +284,15 @@ export function RootNavigator() {
 
   const [initialState, setInitialState] = useState<PartialState<NavigationState> | undefined>();
   const [isStateRestored, setIsStateRestored] = useState(false);
+  const [minSplashDone, setMinSplashDone] = useState(false);
   const navStateRef = useRef<PartialState<NavigationState> | undefined>(undefined);
+
+  // Keep the branded splash visible for a short minimum so the logo animation
+  // is seen (prevents a jarring flash when restore finishes instantly).
+  useEffect(() => {
+    const t = setTimeout(() => setMinSplashDone(true), 900);
+    return () => clearTimeout(t);
+  }, []);
 
   // Restore the saved navigation state once — but only when the app was last
   // on the main tab root. Never restore pushed detail screens (e.g. a Privacy
@@ -327,16 +336,17 @@ export function RootNavigator() {
     }
   };
 
-  // No branded splash: go straight to the Login (auth) flow on launch. If a
-  // valid session is restored in the background, the navigator switches to the
-  // main tabs automatically.
+  // Branded splash while the session is restored (usually a few hundred ms).
+  // Once done, signed-out users go straight to Login; signed-in users to Main.
+  if (isRestoring || !isStateRestored || !minSplashDone) {
+    return <SplashScreen />;
+  }
+
   const mainInitialState = initialState?.routes?.some((route) => route.name === 'Main')
     ? initialState
     : undefined;
 
   if (
-    isRestoring ||
-    !isStateRestored ||
     !isAuthenticated ||
     isGoogleRegistrationPending ||
     isRegistrationPending ||

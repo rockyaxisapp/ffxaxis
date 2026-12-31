@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getToken } from '@/lib/api';
 import { AdminShell, Notice, PageHeader } from '@/lib/components';
 
 interface Release {
@@ -26,13 +26,7 @@ interface Release {
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
 
 function authToken(): string {
-  // The admin app stores its session token the same way apiRequest reads it.
-  if (typeof window === 'undefined') return '';
-  return (
-    window.localStorage.getItem('ffx.admin.token') ??
-    window.localStorage.getItem('ffx.session.v1') ??
-    ''
-  );
+  return getToken() ?? '';
 }
 
 export default function AppReleasesPage() {
