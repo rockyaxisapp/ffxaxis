@@ -56,6 +56,24 @@ development, keep them in `backend/.env` and the ignored
 `backend/service-account.json`; never put these server credentials in the app
 or commit them.
 
+## Android calls
+
+Voice and video calls use LiveKit. Active calls continue while navigating in the
+app and run in an Android foreground service with an ongoing call notification.
+Leaving the app during a video call enters Android Picture-in-Picture; the
+in-app call banner returns to the call from other screens. Screen sharing,
+camera flip, and PiP are Android-specific.
+
+The call service and PiP support are native modules, so changes to them require
+a new Android development or production build; an Expo JavaScript update alone
+cannot add this functionality to an already-installed app.
+
+Android call notifications show the caller identity and provide Accept/Decline
+actions. Chat notifications show the sender and message, with notification
+actions for inline Reply and Like; while the app is open, messages appear in an
+in-app card instead. These background actions require an installed Android
+build with the notification task registered.
+
 ## Firebase setup
 
 1. Enable Email/Password and Google providers in Firebase Authentication.

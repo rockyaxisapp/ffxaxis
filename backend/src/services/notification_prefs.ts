@@ -240,6 +240,7 @@ export async function sendPushToUser(
     channel?: 'community' | 'matches' | 'chats' | 'calls';
     /** Expo notification category id (e.g. 'incoming_call' for Accept/Decline actions). */
     categoryId?: string;
+    imageUrl?: string;
   },
 ): Promise<{ sent: boolean; tokens: number }> {
   try {
@@ -261,7 +262,10 @@ export async function sendPushToUser(
       data,
       android: {
         priority: 'high',
-        notification: { channelId: input.channel ?? 'community' },
+        notification: {
+          channelId: input.channel ?? 'community',
+          ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
+        },
       },
       apns: { payload: { aps: { sound: 'default' } } },
     });

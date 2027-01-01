@@ -14,7 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { colors, radius, spacing, typography } from '../theme/tokens';
 
 const APP_BACKGROUND = require('../../assets/images/app-background.jpeg');
-const APP_LOGO = require('../../assets/images/app-logo.jpeg');
+const APP_LOGO = require('../../assets/icon.png');
 
 /**
  * Branded splash screen.
@@ -67,7 +67,7 @@ export default function SplashScreen({ message = 'Preparing your arena…' }: { 
 
   // Responsive sizing: logo is 38% of the shorter side, clamped to a sane range.
   const shortSide = Math.min(width, height);
-  const logoSize = useMemo(() => Math.max(120, Math.min(shortSide * 0.42, 260)), [shortSide]);
+  const logoSize = useMemo(() => Math.max(130, Math.min(shortSide * 0.46, 280)), [shortSide]);
   const loaderWidth = Math.max(140, Math.min(width * 0.46, 260));
 
   const logoScale = anim.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
@@ -133,7 +133,7 @@ const styles = StyleSheet.create({
   gradient: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl },
   logoStage: { alignItems: 'center', justifyContent: 'center' },
-  glow: { position: 'absolute', backgroundColor: 'rgba(56, 182, 255, 0.26)' },
+  glow: { position: 'absolute', backgroundColor: 'rgba(177, 52, 255, 0.28)' },
   brand: {
     color: colors.white,
     fontSize: typography.display.fontSize + 2,

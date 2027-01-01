@@ -26,6 +26,7 @@ export type ConnectionQuality = 'excellent' | 'good' | 'poor' | 'unknown';
 export interface CallProviderEvents {
   onParticipants: (count: number) => void;
   onVideoTracks?: (tracks: CallVideoTrack[]) => void;
+  onScreenShareChanged?: (enabled: boolean) => void;
   onActiveSpeaker?: (identity: string | null) => void;
   onConnectionQuality?: (quality: ConnectionQuality) => void;
   onDisconnected?: (reason?: string) => void;
@@ -127,7 +128,15 @@ export async function joinCall(
       }),
     );
   };
-  const publishVideoTracks = () => events.onVideoTracks?.(getVideoTracks());
+  const publishVideoTracks = () => {
+    const tracks = getVideoTracks();
+    events.onVideoTracks?.(tracks);
+    const sharing = tracks.some((track) => track.isLocal && track.source === 'screen_share');
+    if (screenSharing !== sharing) {
+      screenSharing = sharing;
+      events.onScreenShareChanged?.(sharing);
+    }
+  };
 
   const normalizeQuality = (quality: string | undefined): ConnectionQuality => {
     if (quality === 'excellent' || quality === 'good' || quality === 'poor') return quality;
@@ -158,26 +167,36 @@ export async function joinCall(
     events.onDisconnected?.(typeof reason === 'string' ? reason : 'disconnected');
   });
 
-  await Promise.race([
-    room.connect(resolveLiveKitUrl(options.url), options.token),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Could not connect to the call server. Check your connection and try again.')), 20_000),
-    ),
-  ]);
-  events.onParticipants(room.remoteParticipants.size + 1);
-
-  const localParticipant = room.localParticipant;
-  await localParticipant.setMicrophoneEnabled(true);
-  if (options.kind === 'video' || options.startCameraOn) {
-    await localParticipant.setCameraEnabled(true);
-  }
-  publishVideoTracks();
-
-  // Prefer routing audio to the speaker for video calls.
+  let connectionTimeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    await livekitRn.AudioSession.startAudioSession?.();
-  } catch {
-    // Audio session is started by the SDK on connect; best-effort.
+    await Promise.race([
+      room.connect(resolveLiveKitUrl(options.url), options.token),
+      new Promise<never>((_, reject) => {
+        connectionTimeout = setTimeout(
+          () => reject(new Error('Could not connect to the call server. Check your connection and try again.')),
+          20_000,
+        );
+      }),
+    ]);
+  } catch (error) {
+    await room.disconnect().catch(() => undefined);
+    throw error;
+  } finally {
+    if (connectionTimeout) clearTimeout(connectionTimeout);
+  }
+  const localParticipant = room.localParticipant;
+  try {
+    events.onParticipants(room.remoteParticipants.size + 1);
+    await localParticipant.setMicrophoneEnabled(true);
+    if (options.kind === 'video' || options.startCameraOn) {
+      await localParticipant.setCameraEnabled(true);
+    }
+    publishVideoTracks();
+    await livekitRn.AudioSession.startAudioSession();
+  } catch (error) {
+    await room.disconnect().catch(() => undefined);
+    await livekitRn.AudioSession.stopAudioSession?.().catch(() => undefined);
+    throw error;
   }
 
   const handle: CallProviderHandle = {
@@ -185,27 +204,31 @@ export async function joinCall(
       await localParticipant.setMicrophoneEnabled(enabled);
     },
     async setCameraEnabled(enabled) {
-      cameraEnabled = enabled;
       await localParticipant.setCameraEnabled(enabled);
+      cameraEnabled = enabled;
+      if (screenSharing) cameraBeforeShare = enabled;
       publishVideoTracks();
     },
     async setSpeakerEnabled(enabled) {
-      // LiveKit RN's AudioSession exposes a list of outputs (speaker, earpiece,
-      // headset, bluetooth). Prefer speaker or fall back to earpiece/headset.
-      try {
-        const outputs = await livekitRn.AudioSession.getAudioOutputs();
-        const preferred = enabled
-          ? outputs.find((id) => id.toLowerCase().includes('speaker'))
-          : outputs.find((id) => id.toLowerCase().includes('earpiece') || id.toLowerCase().includes('headset'));
-        if (preferred) await livekitRn.AudioSession.selectAudioOutput(preferred);
-      } catch {
-        // Platform default audio routing remains.
+      const outputs = await livekitRn.AudioSession.getAudioOutputs();
+      const candidates = enabled
+        ? ['speaker']
+        : ['bluetooth', 'headset', 'earpiece'];
+      const preferred = candidates
+        .map((candidate) => outputs.find((id) => id.toLowerCase().includes(candidate)))
+        .find((id): id is string => Boolean(id));
+      if (!preferred) {
+        throw new Error(enabled ? 'The speaker output is unavailable.' : 'No earpiece, headset, or Bluetooth output is available.');
       }
+      await livekitRn.AudioSession.selectAudioOutput(preferred);
     },
     async switchCamera() {
       const track = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track;
-      const videoTrack = track as unknown as { switchCamera?: () => Promise<void> } | undefined;
-      if (videoTrack?.switchCamera) await videoTrack.switchCamera();
+      const mediaTrack = track?.mediaStreamTrack;
+      if (!mediaTrack || !('_switchCamera' in mediaTrack) || typeof mediaTrack._switchCamera !== 'function') {
+        throw new Error('Camera switching is not supported on this device.');
+      }
+      mediaTrack._switchCamera();
     },
     async startScreenShare() {
       // LiveKit RN exposes the Android MediaProjection screen-capture flow through
@@ -218,29 +241,21 @@ export async function joinCall(
       const wasCameraOn = cameraEnabled;
       await localParticipant.setScreenShareEnabled(true);
       screenSharing = true;
-      cameraBeforeShare = wasCameraOn || options.kind === 'video';
+      cameraBeforeShare = wasCameraOn;
+      events.onScreenShareChanged?.(true);
       publishVideoTracks();
     },
     async stopScreenShare() {
-      await localParticipant.setScreenShareEnabled(false).catch(() => undefined);
+      await localParticipant.setScreenShareEnabled(false);
       screenSharing = false;
+      events.onScreenShareChanged?.(false);
       publishVideoTracks();
       // On Android, enabling screen share pauses/replaces the camera track. After
       // stopping, restore the camera if it was on before sharing so the call
       // continues with video instead of leaving the camera broken.
       if (cameraBeforeShare) {
-        try {
-          await localParticipant.setCameraEnabled(true);
-          cameraEnabled = true;
-        } catch {
-          try {
-            // Recover from a half-closed publish state by re-publishing the track.
-            const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track;
-            if (cameraTrack) await localParticipant.publishTrack(cameraTrack).catch(() => undefined);
-          } catch {
-            // Best effort.
-          }
-        }
+        await localParticipant.setCameraEnabled(true);
+        cameraEnabled = true;
       }
       cameraBeforeShare = false;
     },

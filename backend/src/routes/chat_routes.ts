@@ -171,8 +171,10 @@ chatRouter.post(
         const sender = await getChatUser(message.senderId).catch(() => null);
         await pushChatMessageNotification({
           conversationId: req.params.id ?? '',
+          messageId: message.id,
           senderId: message.senderId,
           senderName: sender?.realName || sender?.username || 'FFx Axis user',
+          senderAvatar: message.senderAvatar || sender?.avatar,
           type: message.type,
           text: message.text,
           isGroup: Boolean(group),

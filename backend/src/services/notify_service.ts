@@ -11,8 +11,10 @@ import { listMembers, getGroup, type CallSession } from './chat_service.js';
  */
 export async function pushChatMessageNotification(input: {
   conversationId: string;
+  messageId: string;
   senderId: string;
   senderName: string;
+  senderAvatar?: string;
   type: string;
   text: string;
   isGroup: boolean;
@@ -31,8 +33,10 @@ export async function pushChatMessageNotification(input: {
             : input.type === 'video'
               ? 'Video'
               : 'Attachment';
-    const title = input.isGroup ? (input.groupName || 'Group chat') : input.senderName || 'New message';
-    const body = input.isGroup ? `${input.senderName || 'Member'}: ${preview}` : preview;
+    const title = input.isGroup
+      ? `${input.senderName || 'Member'} · ${input.groupName || 'Group chat'}`
+      : input.senderName || 'New message';
+    const body = preview;
     await Promise.all(
       recipients.map((m) =>
         sendPushToUser(m.userId, {
@@ -40,11 +44,17 @@ export async function pushChatMessageNotification(input: {
           body,
           category: 'chatMessages',
           channel: 'chats',
+          categoryId: 'chat_message',
+          imageUrl: input.senderAvatar,
           data: {
             type: 'chat_message',
             conversationId: input.conversationId,
-            messageId: '',
+            messageId: input.messageId,
+            senderId: input.senderId,
+            senderName: input.senderName,
+            senderAvatar: input.senderAvatar ?? '',
             isGroup: input.isGroup ? '1' : '0',
+            groupName: input.groupName ?? '',
           },
         }).catch(() => undefined),
       ),
@@ -57,15 +67,18 @@ export async function pushChatMessageNotification(input: {
 export async function pushCallNotification(input: {
   call: CallSession;
   callerName: string;
+  callerAvatar?: string;
   kind: 'ringing' | 'missed';
 }): Promise<void> {
   try {
     const members = await listMembers(input.call.conversationId);
-    const title = input.kind === 'missed' ? 'Missed call' : input.call.kind === 'video' ? 'Incoming video call' : 'Incoming voice call';
+    const title = input.kind === 'missed'
+      ? 'Missed call'
+      : input.callerName || 'Incoming call';
     const body =
       input.kind === 'missed'
-        ? `Missed a call from ${input.callerName || 'FFx Axis user'}`
-        : `${input.callerName || 'FFx Axis user'} is calling you`;
+        ? `Missed ${input.call.kind} call from ${input.callerName || 'FFx Axis user'}`
+        : `Incoming ${input.call.kind} call`;
     await Promise.all(
       members
         .filter((m) => m.userId !== input.call.callerId)
@@ -76,6 +89,7 @@ export async function pushCallNotification(input: {
             category: input.kind === 'missed' ? 'missedCalls' : 'calls',
             channel: 'calls',
             categoryId: input.kind === 'missed' ? undefined : 'incoming_call',
+            imageUrl: input.callerAvatar,
             data: {
               type: input.kind === 'missed' ? 'missed_call' : 'incoming_call',
               callId: input.call.id,
@@ -83,6 +97,7 @@ export async function pushCallNotification(input: {
               conversationId: input.call.conversationId,
               isGroup: input.call.isGroup ? '1' : '0',
               callerName: input.callerName,
+              callerAvatar: input.callerAvatar ?? '',
             },
           }).catch(() => undefined),
         ),

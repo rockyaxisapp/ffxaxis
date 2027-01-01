@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { registerDeviceToken } from './communityService';
 
@@ -16,12 +16,17 @@ let registered = false;
 
 export function configureNotificationHandler(): void {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      const type = notification.request.content.data?.type;
+      const inAppHandled = AppState.currentState === 'active'
+        && (type === 'incoming_call' || type === 'chat_message');
+      return {
+        shouldShowBanner: !inAppHandled,
+        shouldShowList: !inAppHandled,
+        shouldPlaySound: !inAppHandled,
+        shouldSetBadge: false,
+      };
+    },
   });
   // Incoming call notification category: Accept / Decline actions shown in the
   // system notification (works when the app is backgrounded or closed).
@@ -29,6 +34,15 @@ export function configureNotificationHandler(): void {
     { identifier: 'accept_call', buttonTitle: 'Accept', options: { opensAppToForeground: true } },
     { identifier: 'decline_call', buttonTitle: 'Decline', options: { opensAppToForeground: false } },
   ]).catch(() => undefined);
+  Notifications.setNotificationCategoryAsync('chat_message', [
+    {
+      identifier: 'reply_message',
+      buttonTitle: 'Reply',
+      textInput: { submitButtonTitle: 'Send', placeholder: 'Write a reply…' },
+      options: { opensAppToForeground: false },
+    },
+    { identifier: 'like_message', buttonTitle: 'Like', options: { opensAppToForeground: false } },
+  ]).catch((error) => console.warn('[push] chat actions unavailable:', error));
 }
 
 /**

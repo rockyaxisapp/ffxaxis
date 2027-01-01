@@ -32,6 +32,12 @@ import { useAuth } from '../hooks/useAuth';
 import { ChatBackground } from '../components/ChatBackground';
 import { chatRealtime, type RealtimeEvent } from '../services/chatRealtime';
 import {
+  claimCallSlot,
+  getActiveCall,
+  releaseCallSlot,
+  reserveActiveCall,
+} from '../services/callController';
+import {
   deleteChatMessage,
   editChatMessage,
   fetchGroupDetails,
@@ -39,6 +45,7 @@ import {
   forwardChatMessage,
   fetchActiveGroupCall,
   getCallToken,
+  callAction,
   markChatRead,
   reactToChatMessage,
   sendChatMessage,
@@ -597,12 +604,26 @@ export default function ConversationScreen() {
   };
 
   const startVoiceCall = async (kind: 'voice' | 'video') => {
+    if (!claimCallSlot()) {
+      showDialog('Call already active', 'End your current call before starting another one.');
+      return;
+    }
     try {
       const result = await startCall({
         kind,
         conversationId,
         isGroup: Boolean(route.params.isGroup ?? group),
       });
+      if (!reserveActiveCall(result.call.id, {
+        kind,
+        isGroup: result.call.isGroup,
+        conversationId,
+        role: 'caller',
+        peerName: title,
+      })) {
+        await callAction(result.call.id, 'end');
+        throw new Error('You are already in another call.');
+      }
       navigation.navigate('Call', {
         callId: result.call.id,
         kind,
@@ -615,15 +636,37 @@ export default function ConversationScreen() {
         peerName: title,
       });
     } catch (err) {
+      releaseCallSlot();
       showDialog(kind === 'video' ? 'Video call' : 'Voice call', err instanceof Error ? err.message : 'Try again');
     }
   };
 
   const joinActiveGroupCall = async () => {
     if (!activeGroupCall || joiningGroupCall) return;
+    if (!claimCallSlot()) {
+      const current = getActiveCall();
+      if (current?.callId === activeGroupCall.id) {
+        navigation.navigate('Call', {
+          callId: current.callId,
+          ...current.metadata,
+        });
+      } else {
+        showDialog('Call already active', 'End your current call before joining another one.');
+      }
+      return;
+    }
     setJoiningGroupCall(true);
     try {
       const result = await getCallToken(activeGroupCall.id);
+      if (!reserveActiveCall(result.call.id, {
+        kind: result.call.kind,
+        isGroup: true,
+        conversationId,
+        role: 'caller',
+        peerName: title,
+      })) {
+        throw new Error('You are already in another call.');
+      }
       navigation.navigate('Call', {
         callId: result.call.id,
         kind: result.call.kind,
@@ -638,6 +681,7 @@ export default function ConversationScreen() {
     } catch (err) {
       showDialog('Join group call', err instanceof Error ? err.message : 'Could not join the call.');
     } finally {
+      releaseCallSlot();
       setJoiningGroupCall(false);
     }
   };

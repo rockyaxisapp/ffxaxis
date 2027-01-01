@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AppState } from 'react-native';
 
 import {
   GoogleSignInCancelledError,
@@ -154,13 +155,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const route = (response: Notifications.NotificationResponse | null | undefined) => {
       const data = (response?.notification.request.content.data ?? {}) as Record<string, unknown>;
       const type = String(data.type ?? '');
+      const actionId = String(response?.actionIdentifier ?? '');
       const str = (key: string) => (typeof data[key] === 'string' ? String(data[key]) : '');
       // Invalid/expired actions simply do nothing (no match/announcement data).
       if (type === 'incoming_call' && str('callId')) {
-        const actionId = String(response?.actionIdentifier ?? '');
         // Notification action buttons (Accept / Decline).
         if (actionId === 'decline_call') {
-          void import('../services/chatService').then((svc) => svc.callAction(str('callId'), 'reject')).catch(() => undefined);
+          if (AppState.currentState === 'active') {
+            void import('../services/chatService').then((svc) => svc.callAction(str('callId'), 'reject')).catch(() => undefined);
+          }
           return;
         }
         navigateToIncomingCall({
@@ -170,14 +173,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           conversationId: str('conversationId'),
           role: 'callee',
           peerName: str('callerName') || 'FFx Axis user',
+          peerAvatar: str('callerAvatar') || undefined,
           autoAccept: actionId === 'accept_call',
         });
         return;
       }
       if ((type === 'chat_message' || type === 'missed_call') && str('conversationId')) {
+        if (actionId === 'reply_message' || actionId === 'like_message') return;
         navigateToConversation({
           conversationId: str('conversationId'),
-          title: 'Chat',
+          title: str('groupName') || str('senderName') || 'Chat',
+          otherUserId: str('senderId') || undefined,
+          otherUserAvatar: str('senderAvatar') || undefined,
           isGroup: str('isGroup') === '1',
         });
         return;
@@ -221,23 +228,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!sessionUid) return;
     const handledRef = new Set<string>();
 
+    const showIncomingCall = (params: {
+      callId: string;
+      kind: 'voice' | 'video';
+      isGroup: boolean;
+      conversationId: string;
+      peerName?: string;
+      peerAvatar?: string;
+    }) => {
+      if (!params.callId || handledRef.has(params.callId)) return;
+      if (navigateToIncomingCall({
+        ...params,
+        role: 'callee',
+      })) handledRef.add(params.callId);
+    };
+
     const routeCall = (call: CallSession) => {
       if (!call || call.callerId === sessionUid) return;
-      if (handledRef.has(call.id)) return;
-      handledRef.add(call.id);
-      navigateToIncomingCall({
+      showIncomingCall({
         callId: call.id,
         kind: call.kind,
         isGroup: call.isGroup,
         conversationId: call.conversationId,
-        role: 'callee',
         peerName: call.callerName ?? 'FFx Axis user',
+        peerAvatar: call.callerAvatar,
       });
     };
 
     const unsubscribe = chatRealtime.addListener((event: RealtimeEvent) => {
       if (event.type !== 'call' || event.event !== 'ringing') return;
       routeCall(event.call as CallSession);
+    });
+    const notificationSubscription = Notifications.addNotificationReceivedListener((notification) => {
+      const data = notification.request.content.data;
+      if (!data || data.type !== 'incoming_call') return;
+      const value = (key: string) => typeof data[key] === 'string' ? String(data[key]) : '';
+      showIncomingCall({
+        callId: value('callId'),
+        kind: value('callKind') === 'video' ? 'video' : 'voice',
+        isGroup: value('isGroup') === '1',
+        conversationId: value('conversationId'),
+        peerName: value('callerName') || 'FFx Axis user',
+        peerAvatar: value('callerAvatar') || undefined,
+      });
     });
 
     // Slow safety-net poll for incoming ringing calls (live delivery is via the
@@ -255,6 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       clearInterval(poll);
       unsubscribe();
+      notificationSubscription.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionUid]);

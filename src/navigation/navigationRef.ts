@@ -11,6 +11,11 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 /** Opens the Call screen for an incoming call, wherever the user currently is. */
 export function navigateToIncomingCall(params: MainStackParamList['Call']): boolean {
+  return navigateToCall(params);
+}
+
+/** Opens or restores the active Call screen from an app-wide surface. */
+export function navigateToCall(params: MainStackParamList['Call']): boolean {
   if (!navigationRef.isReady()) return false;
   navigationRef.navigate('Main', {
     screen: 'Call',

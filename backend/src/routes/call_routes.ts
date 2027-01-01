@@ -61,7 +61,12 @@ callRouter.post(
     void (async () => {
       try {
         const { pushCallNotification } = await import('../services/notify_service.js');
-        await pushCallNotification({ call, callerName: caller.realName || caller.username, kind: 'ringing' });
+        await pushCallNotification({
+          call,
+          callerName: caller.realName || caller.username,
+          callerAvatar: caller.avatar,
+          kind: 'ringing',
+        });
       } catch {
         // best-effort
       }
@@ -180,6 +185,7 @@ callRouter.post(
           await pushCallNotification({
             call: before,
             callerName: caller.realName || caller.username,
+            callerAvatar: caller.avatar,
             kind: 'missed',
           });
         } catch {

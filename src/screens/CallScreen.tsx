@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useRoute, type RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -23,10 +23,25 @@ import {
   type CallVideoTrack,
   type CallProviderHandle,
 } from '../services/callProvider';
+import {
+  clearActiveCall,
+  claimCallSlot,
+  endActiveCall,
+  getActiveCall,
+  releaseCallSlot,
+  reserveActiveCall,
+  setActiveCall,
+  updateActiveCallControls,
+} from '../services/callController';
+import {
+  addCallContinuityListener,
+  isPictureInPicture,
+  startCallContinuity,
+  updateCallContinuity,
+} from '../services/callContinuity';
 import { colors, radius, spacing, typography } from '../theme/tokens';
 import type { MainStackParamList } from '../navigation/types';
 
-type Nav = NativeStackNavigationProp<MainStackParamList, 'Call'>;
 type Route = RouteProp<MainStackParamList, 'Call'>;
 
 type Phase = 'ringing' | 'connecting' | 'active' | 'ended' | 'failed';
@@ -39,51 +54,57 @@ function formatDuration(seconds: number): string {
 
 export default function CallScreen() {
   const { showDialog } = useAppDialog();
-  const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const {
     callId,
     kind,
     isGroup,
+    conversationId,
     role,
     token: initialToken,
     url: initialUrl,
     peerName,
+    peerAvatar,
   } = route.params;
 
+  const activeCall = getActiveCall();
+  const savedControls = activeCall?.callId === callId ? activeCall.controls : null;
   const [phase, setPhase] = useState<Phase>(role === 'callee' ? 'ringing' : 'connecting');
   const [seconds, setSeconds] = useState(0);
-  const [muted, setMuted] = useState(false);
-  const [cameraOn, setCameraOn] = useState(kind === 'video');
-  const [speakerOn, setSpeakerOn] = useState(kind === 'video');
-  const [sharing, setSharing] = useState(false);
+  const [muted, setMuted] = useState(savedControls?.muted ?? false);
+  const [cameraOn, setCameraOn] = useState(savedControls?.cameraOn ?? kind === 'video');
+  const [speakerOn, setSpeakerOn] = useState(savedControls?.speakerOn ?? kind === 'video');
+  const [sharing, setSharing] = useState(savedControls?.sharing ?? false);
   const [participants, setParticipants] = useState(1);
   const [videoTracks, setVideoTracks] = useState<CallVideoTrack[]>([]);
   const [quality, setQuality] = useState<'excellent' | 'good' | 'poor' | 'unknown'>('unknown');
   const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [inPictureInPicture, setInPictureInPicture] = useState(isPictureInPicture);
   const handleRef = useRef<CallProviderHandle | null>(null);
   const mountedRef = useRef(true);
+  const acceptingRef = useRef(false);
 
   const cleanup = useCallback(async () => {
-    const handle = handleRef.current;
     handleRef.current = null;
-    if (handle) {
-      await handle.disconnect().catch(() => undefined);
+    try {
+      await endActiveCall(callId);
+    } catch (err) {
+      console.warn('[call] cleanup failed:', err);
     }
-    // Also clear the global active-call holder (explicit end/reject).
-    const { endActiveCall } = await import('../services/callController');
-    await endActiveCall();
-  }, []);
+  }, [callId]);
 
   const leave = useCallback(
     async (action: 'reject' | 'end') => {
-      await callAction(callId, action).catch(() => undefined);
-      // Do NOT automatically navigate away - let the call continue in background
-      // or handle exit explicitly. Just cleanup the provider handle.
+      try {
+        await callAction(callId, action);
+      } catch (err) {
+        showDialog('Call', err instanceof Error ? err.message : 'The call action could not be completed.');
+      }
       await cleanup();
+      setPhase('ended');
     },
-    [callId, cleanup],
+    [callId, cleanup, showDialog],
   );
 
   /** Joins the LiveKit room once we have a token + permissions. */
@@ -91,13 +112,14 @@ export default function CallScreen() {
     async (url: string, token: string) => {
       setPhase('connecting');
       setStatusMessage(null);
-      const allowed = await requestCallPermissions(kind);
-      if (!allowed) {
-        setPhase('failed');
-        setStatusMessage('Microphone/camera permission is required for calls.');
-        return;
-      }
       try {
+        const allowed = await requestCallPermissions(kind);
+        if (!allowed) throw new Error('Microphone/camera permission is required for calls.');
+        const reservedCall = getActiveCall();
+        if (!reservedCall || reservedCall.callId !== callId) {
+          throw new Error('This call has already ended or another call is active.');
+        }
+        await startCallContinuity(callId, kind, peerName ?? 'FFx Axis user');
         const handle = await joinCall(
           { url, token, kind, startCameraOn: kind === 'video' },
           {
@@ -107,6 +129,10 @@ export default function CallScreen() {
             onVideoTracks: (tracks) => {
               if (mountedRef.current) setVideoTracks(tracks);
             },
+            onScreenShareChanged: (enabled) => {
+              updateActiveCallControls(callId, { sharing: enabled });
+              if (mountedRef.current) setSharing(enabled);
+            },
             onActiveSpeaker: (identity) => {
               if (mountedRef.current) setActiveSpeaker(identity);
             },
@@ -114,50 +140,83 @@ export default function CallScreen() {
               if (mountedRef.current) setQuality(q);
             },
             onDisconnected: () => {
+              clearActiveCall(callId);
               if (mountedRef.current) {
                 setPhase('ended');
-                // Do NOT auto-navigate - call continues in background
-                // navigation.goBack();
+                setVideoTracks([]);
               }
             },
           },
         );
-        if (!mountedRef.current) {
-          await handle.disconnect().catch(() => undefined);
+        if (getActiveCall()?.callId !== callId) {
+          await handle.disconnect();
           return;
         }
         handleRef.current = handle;
-        // Keep the handle alive across screen unmounts (background call).
-        const { setActiveCall } = await import('../services/callController');
-        setActiveCall(callId, handle);
-        setVideoTracks(handle.getVideoTracks());
-        setPhase('active');
-        if (speakerOn) await handle.setSpeakerEnabled(true).catch(() => undefined);
+        const callReserved = setActiveCall(callId, handle, {
+          kind,
+          isGroup,
+          conversationId,
+          role,
+          peerName,
+        });
+        if (!callReserved) {
+          await handle.disconnect();
+          throw new Error('You are already in another call.');
+        }
+        await updateCallContinuity(muted, cameraOn);
+        if (speakerOn) await handle.setSpeakerEnabled(true);
+        if (mountedRef.current) {
+          setVideoTracks(handle.getVideoTracks());
+          setSeconds(Math.floor((Date.now() - (getActiveCall()?.startedAt ?? Date.now())) / 1000));
+          setPhase('active');
+        }
       } catch (err) {
+        releaseCallSlot();
+        await callAction(callId, 'end').catch((cleanupError) => {
+          console.warn('[call] failed to end call after join failure:', cleanupError);
+        });
+        await endActiveCall(callId).catch((cleanupError) => {
+          console.warn('[call] failed to clean up after join failure:', cleanupError);
+        });
         if (!mountedRef.current) return;
         setPhase('failed');
         setStatusMessage(err instanceof Error ? err.message : 'Could not join the call.');
       }
     },
-    [kind, navigation, speakerOn],
+    [callId, cameraOn, conversationId, isGroup, kind, muted, peerName, role, speakerOn],
   );
 
   // Caller: join immediately with the token from /api/calls.
   useEffect(() => {
     mountedRef.current = true;
+    const metadata = {
+      kind,
+      isGroup,
+      conversationId,
+      role,
+      peerName,
+    };
     const run = async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (!mountedRef.current) return;
       // Re-attach to an already-active call (the user navigated away and came back).
-      const { getActiveCall } = await import('../services/callController');
       const existing = getActiveCall();
       if (existing && existing.callId === callId && existing.handle) {
         handleRef.current = existing.handle;
         setVideoTracks(existing.handle.getVideoTracks());
+        setSharing(existing.handle.isScreenSharing());
+        setSeconds(Math.floor((Date.now() - existing.startedAt) / 1000));
         setPhase('active');
         return;
       }
+      if (existing && existing.callId !== callId) {
+        setPhase('failed');
+        setStatusMessage('End your current call before joining another one.');
+        return;
+      }
       if (role === 'caller' && initialToken && initialUrl) {
+        reserveActiveCall(callId, metadata);
         await join(initialUrl, initialToken);
       }
     };
@@ -171,6 +230,13 @@ export default function CallScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const subscription = addCallContinuityListener('onPictureInPictureModeChanged', ({ active }) => {
+      setInPictureInPicture(active);
+    });
+    return () => subscription.remove();
+  }, []);
+
   // Duration timer.
   useEffect(() => {
     if (phase !== 'active') return;
@@ -180,14 +246,37 @@ export default function CallScreen() {
 
   // Callee: accept → fetch token → join.
   const accept = async () => {
+    if (acceptingRef.current) return;
+    const currentCall = getActiveCall();
+    if (!claimCallSlot() && currentCall?.callId !== callId) {
+      setPhase('failed');
+      setStatusMessage('End your current call before accepting another one.');
+      return;
+    }
+    acceptingRef.current = true;
     setPhase('connecting');
     try {
       await callAction(callId, 'accept');
+      if (!reserveActiveCall(callId, {
+        kind,
+        isGroup,
+        conversationId,
+        role,
+        peerName,
+      })) {
+        throw new Error('End your current call before accepting another one.');
+      }
       const result = await getCallToken(callId);
       await join(result.token.url, result.token.token);
     } catch (err) {
+      releaseCallSlot();
+      await callAction(callId, 'end').catch((cleanupError) => {
+        console.warn('[call] failed to end call after acceptance failure:', cleanupError);
+      });
       setPhase('failed');
       setStatusMessage(err instanceof Error ? err.message : 'Could not accept the call.');
+    } finally {
+      acceptingRef.current = false;
     }
   };
 
@@ -203,29 +292,57 @@ export default function CallScreen() {
 
   const toggleMute = async () => {
     const next = !muted;
-    setMuted(next);
-    await handleRef.current?.setMicrophoneEnabled(!next).catch(() => undefined);
+    try {
+      if (!handleRef.current) throw new Error('The call is not connected yet.');
+      await handleRef.current.setMicrophoneEnabled(!next);
+      updateActiveCallControls(callId, { muted: next });
+      setMuted(next);
+      await updateCallContinuity(next, cameraOn);
+    } catch (err) {
+      showDialog('Microphone', err instanceof Error ? err.message : 'The microphone could not be changed.');
+    }
   };
   const toggleCamera = async () => {
     const next = !cameraOn;
-    setCameraOn(next);
-    if (handleRef.current) {
-      await handleRef.current.setCameraEnabled(next).catch(() => undefined);
+    try {
+      if (!handleRef.current) throw new Error('The call is not connected yet.');
+      await handleRef.current.setCameraEnabled(next);
+      updateActiveCallControls(callId, { cameraOn: next });
+      setCameraOn(next);
+      await updateCallContinuity(muted, next);
+    } catch (err) {
+      showDialog('Camera', err instanceof Error ? err.message : 'The camera could not be changed.');
     }
   };
   const toggleSpeaker = async () => {
     const next = !speakerOn;
-    setSpeakerOn(next);
-    await handleRef.current?.setSpeakerEnabled(next).catch(() => undefined);
+    try {
+      if (!handleRef.current) throw new Error('The call is not connected yet.');
+      await handleRef.current.setSpeakerEnabled(next);
+      updateActiveCallControls(callId, { speakerOn: next });
+      setSpeakerOn(next);
+    } catch (err) {
+      showDialog('Speaker', err instanceof Error ? err.message : 'The audio output could not be changed.');
+    }
   };
   const switchCamera = async () => {
-    await handleRef.current?.switchCamera().catch(() => undefined);
+    try {
+      if (!handleRef.current) throw new Error('The call is not connected yet.');
+      await handleRef.current.switchCamera();
+    } catch (err) {
+      showDialog('Camera', err instanceof Error ? err.message : 'The camera could not be switched.');
+    }
   };
   const toggleShare = async () => {
     if (Platform.OS !== 'android') return;
+    const handle = handleRef.current;
+    if (!handle) {
+      showDialog('Screen sharing', 'The call is not connected yet.');
+      return;
+    }
     if (sharing) {
       try {
-        await handleRef.current?.stopScreenShare();
+        await handle.stopScreenShare();
         setSharing(false);
       } catch (err) {
         showDialog(
@@ -235,7 +352,7 @@ export default function CallScreen() {
       }
     } else {
       try {
-        await handleRef.current?.startScreenShare();
+        await handle.startScreenShare();
         setSharing(true);
       } catch (err) {
         showDialog(
@@ -252,23 +369,66 @@ export default function CallScreen() {
   const localCameraTrack = videoTracks.find(
     (track) => track.isLocal && track.source === 'camera',
   );
+  const localScreenShareTrack = videoTracks.find(
+    (track) => track.isLocal && track.source === 'screen_share',
+  );
   const callVideoTracks = isGroup
     ? [...videoTracks].sort(
         (a, b) => Number(b.source === 'screen_share') - Number(a.source === 'screen_share'),
       )
+    : remoteVideoTracks.some((track) => track.source === 'screen_share')
+      ? remoteVideoTracks.filter((track) => track.source === 'screen_share')
+      : localScreenShareTrack
+        ? [localScreenShareTrack]
     : remoteVideoTracks.length > 0
       ? remoteVideoTracks
       : localCameraTrack
         ? [localCameraTrack]
         : [];
   const isGallery = isGroup && callVideoTracks.length > 1;
+  const pipVideoTrack = callVideoTracks[0];
+
+  if (inPictureInPicture && phase === 'active') {
+    return (
+      <View style={styles.pipRoot}>
+        {pipVideoTrack ? (
+          <LiveVideoTile track={pipVideoTrack.track} isLocal={pipVideoTrack.isLocal} />
+        ) : (
+          <View style={styles.pipFallback}>
+            <Ionicons name="videocam" size={28} color={colors.white} />
+            <Text style={styles.pipPeerName} numberOfLines={1}>{peerName ?? 'Video call'}</Text>
+          </View>
+        )}
+        <View style={styles.pipControls}>
+          <Pressable
+            onPress={() => void toggleMute()}
+            style={styles.pipButton}
+            accessibilityLabel={muted ? 'Unmute' : 'Mute'}
+          >
+            <Ionicons name={muted ? 'mic-off' : 'mic'} size={18} color={colors.white} />
+          </Pressable>
+          <Pressable
+            onPress={() => void leave('end')}
+            style={[styles.pipButton, styles.pipEndButton]}
+            accessibilityLabel="End call"
+          >
+            <Ionicons name="call" size={18} color={colors.white} style={{ transform: [{ rotate: '135deg' }] }} />
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
 
   if (phase === 'ringing' && role === 'callee') {
     return (
       <SafeAreaView style={styles.root}>
         <View style={styles.center}>
           <View style={styles.ringingAvatar}>
-            <Ionicons name={kind === 'video' ? 'videocam' : 'call'} size={44} color={colors.white} />
+            {peerAvatar ? (
+              <Image source={{ uri: peerAvatar }} style={styles.ringingAvatarImage} />
+            ) : (
+              <Ionicons name={kind === 'video' ? 'videocam' : 'call'} size={44} color={colors.white} />
+            )}
           </View>
           <Text style={styles.peerName}>{peerName ?? 'FFx Axis user'}</Text>
           <Text style={styles.ringingText}>
@@ -482,6 +642,31 @@ function LiveVideoTile({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#03060E' },
+  pipRoot: { flex: 1, backgroundColor: '#03060E', overflow: 'hidden' },
+  pipFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.surfaceRaised,
+  },
+  pipPeerName: { color: colors.white, fontSize: 13, fontWeight: '700', maxWidth: '80%' },
+  pipControls: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  pipButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.7)',
+  },
+  pipEndButton: { backgroundColor: colors.danger },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl },
   ringingAvatar: {
     width: 110,
@@ -490,7 +675,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
+  ringingAvatarImage: { width: '100%', height: '100%' },
   peerName: { color: colors.text, fontSize: typography.title.fontSize, fontWeight: '800', textAlign: 'center' },
   ringingText: { color: colors.textMuted, fontSize: typography.body.fontSize },
   ringingActions: { flexDirection: 'row', gap: spacing.xxl, marginTop: spacing.xl },
