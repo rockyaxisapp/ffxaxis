@@ -1,14 +1,11 @@
 # FFx Axis backend — Render Blueprint (repo root).
-# `rootDir: backend` makes Render run install/build/start INSIDE the backend
-# folder (so `dist/index.js` is produced at backend/dist/index.js).
 services:
   - type: web
     name: ffx-axis-backend
     runtime: node
     plan: free
-    rootDir: backend
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
+    buildCommand: npm run build:backend
+    startCommand: npm run start:backend
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
