@@ -182,23 +182,27 @@ const SETTINGS_TTL_MS = 60_000;
 
 export function clearSettingsCache(): void {
   settingsCache = null;
+  // Also drop the shared (Redis) cache.
+  void import('../lib/cache.js').then((c) => c.invalidateKey('store:settings')).catch(() => undefined);
 }
 
 export async function getAppSettings(): Promise<AppSettings> {
   if (settingsCache && settingsCache.expiresAt > Date.now()) return settingsCache.value;
-
-  const snapshot = await firestore().collection(COLLECTIONS.appSettings).doc(SETTINGS_DOC).get();
-  const data = snapshot.data() ?? {};
-  const range = (data.sensitivityRange ?? DEFAULT_RANGE) as Partial<RandomRange>;
-  const value: AppSettings = {
-    sensitivityRange: {
-      min: asNumber(range.min, DEFAULT_RANGE.min),
-      max: asNumber(range.max, DEFAULT_RANGE.max),
-    },
-    storeEnabled: data.storeEnabled !== false,
-    announcement: typeof data.announcement === 'string' ? data.announcement : '',
-    updatedAt: toIso(data.updatedAt),
-  };
+  const { TTL, cached } = await import('../lib/cache.js');
+  const value = await cached('store:settings', { ttl: TTL.APP_SETTINGS }, async () => {
+    const snapshot = await firestore().collection(COLLECTIONS.appSettings).doc(SETTINGS_DOC).get();
+    const data = snapshot.data() ?? {};
+    const range = (data.sensitivityRange ?? DEFAULT_RANGE) as Partial<RandomRange>;
+    return {
+      sensitivityRange: {
+        min: asNumber(range.min, DEFAULT_RANGE.min),
+        max: asNumber(range.max, DEFAULT_RANGE.max),
+      },
+      storeEnabled: data.storeEnabled !== false,
+      announcement: typeof data.announcement === 'string' ? data.announcement : '',
+      updatedAt: toIso(data.updatedAt),
+    } satisfies AppSettings;
+  });
   settingsCache = { value, expiresAt: Date.now() + SETTINGS_TTL_MS };
   return value;
 }
@@ -247,17 +251,24 @@ const RAM_TTL_MS = 60_000;
 
 export function clearRamCache(): void {
   ramCache = null;
+  void import('../lib/cache.js').then((c) => c.invalidatePattern('store:ram:*')).catch(() => undefined);
 }
 
 /** Returns RAM categories ordered by `order`, optionally only active ones. */
 export async function listRamCategories(includeInactive = false): Promise<DpiRecommendation[]> {
   if (!includeInactive && ramCache && ramCache.expiresAt > Date.now()) return ramCache.value;
 
-  const snapshot = await firestore().collection(COLLECTIONS.dpiRecommendations).get();
-  const items = snapshot.docs
-    .map((doc) => mapRamCategory(doc.id, doc.data()))
-    .filter((item) => (includeInactive ? true : item.isActive))
-    .sort((a, b) => a.order - b.order || a.ramGb - b.ramGb);
+  const { TTL, cached } = await import('../lib/cache.js');
+  const load = async () => {
+    const snapshot = await firestore().collection(COLLECTIONS.dpiRecommendations).get();
+    return snapshot.docs
+      .map((doc) => mapRamCategory(doc.id, doc.data()))
+      .filter((item) => (includeInactive ? true : item.isActive))
+      .sort((a, b) => a.order - b.order || a.ramGb - b.ramGb);
+  };
+  const items = includeInactive
+    ? await load()
+    : await cached(`store:ram:${includeInactive ? 'all' : 'active'}`, { ttl: TTL.STORE_RAM_CATEGORIES }, load);
 
   if (!includeInactive) ramCache = { value: items, expiresAt: Date.now() + RAM_TTL_MS };
   return items;
@@ -438,28 +449,40 @@ const PRODUCT_TTL_MS = 60_000;
 
 export function clearProductCache(): void {
   productCache = null;
+  void import('../lib/cache.js').then((c) => c.invalidateStore()).catch(() => undefined);
 }
 
 export async function listProducts(includeUnpublished = false): Promise<StoreProduct[]> {
   if (!includeUnpublished && productCache && productCache.expiresAt > Date.now()) {
     return productCache.value;
   }
-  const snapshot = await firestore().collection(COLLECTIONS.tools).get();
-  const items = snapshot.docs
-    .map((doc) => mapProduct(doc.id, doc.data()))
-    .filter((item) => (includeUnpublished ? true : item.isPublished))
-    .sort((a, b) => {
-      if (a.tier !== b.tier) return a.tier === 'free' ? -1 : 1;
-      return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
-    });
+  const { TTL, cached } = await import('../lib/cache.js');
+  // Public product list is shared across ALL users (Redis-backed) with a long TTL;
+  // admin mutations invalidate `store:products*`.
+  const load = async () => {
+    const snapshot = await firestore().collection(COLLECTIONS.tools).get();
+    return snapshot.docs
+      .map((doc) => mapProduct(doc.id, doc.data()))
+      .filter((item) => (includeUnpublished ? true : item.isPublished))
+      .sort((a, b) => {
+        if (a.tier !== b.tier) return a.tier === 'free' ? -1 : 1;
+        return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+      });
+  };
+  const items = includeUnpublished
+    ? await load()
+    : await cached('store:products', { ttl: TTL.STORE_PRODUCTS }, load);
   if (!includeUnpublished) productCache = { value: items, expiresAt: Date.now() + PRODUCT_TTL_MS };
   return items;
 }
 
 export async function getProduct(id: string): Promise<StoreProduct | null> {
-  const doc = await firestore().collection(COLLECTIONS.tools).doc(id).get();
-  if (!doc.exists) return null;
-  return mapProduct(doc.id, doc.data() ?? {});
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached(`store:product:${id}`, { ttl: TTL.STORE_PRODUCT_DETAIL }, async () => {
+    const doc = await firestore().collection(COLLECTIONS.tools).doc(id).get();
+    if (!doc.exists) return null;
+    return mapProduct(doc.id, doc.data() ?? {});
+  });
 }
 
 export async function createProduct(input: ProductInput): Promise<StoreProduct> {
@@ -635,6 +658,8 @@ export async function logAdminActivity(
   target: string,
   details: Record<string, unknown> = {},
 ): Promise<void> {
+  // Any admin mutation invalidates the admin-panel caches (dashboards/list).
+  void import('../lib/cache.js').then((c) => c.invalidateAdmin()).catch(() => undefined);
   try {
     await firestore().collection(COLLECTIONS.auditLog).add({
       action,

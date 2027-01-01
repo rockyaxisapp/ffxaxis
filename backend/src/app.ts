@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { helmet, rateLimit } from './lib/rate_limit.js';
 import { getCacheStats } from './lib/cache.js';
+import { getFirestoreReadStats } from './lib/firebase_metrics.js';
 import { allowedOrigins, getEnv } from './lib/env.js';
 import { errorHandler, notFoundHandler } from './lib/errors.js';
 import { authRouter } from './routes/auth_routes.js';
@@ -106,6 +107,7 @@ export function createApp(): Express {
         service: 'ffx-axis-backend',
         time: new Date().toISOString(),
         cache: getCacheStats(),
+        firestore: getFirestoreReadStats(),
       },
     });
   };

@@ -105,6 +105,8 @@ export async function writeMatchAudit(
     reason?: string;
   },
 ): Promise<void> {
+  // Any admin match mutation invalidates the admin-panel caches.
+  void import('../lib/cache.js').then((c) => c.invalidateAdmin()).catch(() => undefined);
   await db()
     .collection(MATCH.audit)
     .doc()

@@ -36,6 +36,20 @@ export const TTL = {
   TEAMMATE_SEARCH: 60,
   HOME: 45,
   SHORT: 15,
+  // Mostly-static store / settings data (changes only when an admin edits it) —
+  // long TTL + invalidated on mutation.
+  STORE_PRODUCTS: 600,
+  STORE_PRODUCT_DETAIL: 900,
+  STORE_RAM_CATEGORIES: 600,
+  STORE_HUDS: 600,
+  APP_SETTINGS: 600,
+  /* Public rumor cache for the nepal-best leaderboard on Home. */
+  LEADERBOARD: 120,
+  // Admin panel data: dashboards/aggregates/lists. Short TTL, invalidated on
+  // admin mutations. Deep admin aggregates are expensive (collection scans).
+  ADMIN_DASHBOARD: 30,
+  ADMIN_LIST: 45,
+  ADMIN_REPORT: 120,
 } as const;
 
 export interface CacheOptions {
@@ -281,6 +295,7 @@ export async function invalidatePosts(id?: string): Promise<void> {
 
 export async function invalidateTeams(teamId?: string): Promise<void> {
   await invalidatePattern('team:list:*');
+  await invalidatePattern('team:my:*');
   if (teamId) await invalidateKey(CacheKeys.teamDetail(teamId));
   else await invalidatePattern('team:detail:*');
 }
@@ -295,6 +310,31 @@ export async function invalidateTeammateSearches(): Promise<void> {
 
 export async function invalidateHome(): Promise<void> {
   await invalidatePattern('home:*');
+}
+
+/** Admin changed store/settings content → drop the related caches. */
+export async function invalidateStore(): Promise<void> {
+  await invalidatePattern('store:*');
+  await invalidatePattern('home:*');
+}
+
+export async function invalidateLeaderboard(): Promise<void> {
+  await invalidatePattern('leaderboard:*');
+  await invalidatePattern('home:*');
+}
+
+/** New message / membership change → clear the affected users' chat-list caches. */
+export async function invalidateChatLists(uids?: string[]): Promise<void> {
+  if (!uids || uids.length === 0) {
+    await invalidatePattern('chats:list:*');
+    return;
+  }
+  await Promise.all(uids.map((u) => invalidateKey(`chats:list:${u}`)));
+}
+
+/** Any admin mutation → drop all admin-panel caches (dashboards/lists/stats). */
+export async function invalidateAdmin(): Promise<void> {
+  await invalidatePattern('admin:*');
 }
 
 export async function invalidateNearbyPlayers(): Promise<void> {

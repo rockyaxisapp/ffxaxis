@@ -185,6 +185,18 @@ export async function listAdminSupportTickets(options: {
   status?: SupportStatus;
   category?: SupportCategory;
 }): Promise<SupportPage<{ ticket: SupportTicket; reporter: SupportReporter }>> {
+  // Admin ticket list (tickets + reporters hydration) → short admin cache.
+  const { TTL, cached } = await import('../lib/cache.js');
+  const key = `admin:support:tickets:${options.status ?? ''}:${options.category ?? ''}:${options.cursor ?? ''}:${options.limit}`;
+  return cached(key, { ttl: TTL.ADMIN_LIST }, () => loadAdminSupportTickets(options));
+}
+
+async function loadAdminSupportTickets(options: {
+  cursor?: string;
+  limit: number;
+  status?: SupportStatus;
+  category?: SupportCategory;
+}): Promise<SupportPage<{ ticket: SupportTicket; reporter: SupportReporter }>> {
   const collection = firestore().collection(TICKETS);
   let query: FirebaseFirestore.Query = collection;
   if (options.status) query = query.where('status', '==', options.status);
@@ -263,6 +275,8 @@ export async function addSupportReply(
   actor: { uid: string; role: 'user' | 'admin'; displayName: string },
   body: string,
 ): Promise<{ reply: SupportReply; ticket: SupportTicket }> {
+  // Support mutation → invalidate admin caches.
+  void import('../lib/cache.js').then((c) => c.invalidateAdmin()).catch(() => undefined);
   const ref = ticketRef(id);
   const ticketSnapshot = await ref.get();
   if (!ticketSnapshot.exists) throw new ApiError(404, 'support_ticket_not_found', 'Support request not found');
@@ -313,6 +327,8 @@ export async function updateSupportTicketStatus(
   status: SupportStatus,
   adminUid: string,
 ): Promise<SupportTicket> {
+  // Support status change → invalidate admin caches.
+  void import('../lib/cache.js').then((c) => c.invalidateAdmin()).catch(() => undefined);
   const ref = ticketRef(id);
   const snapshot = await ref.get();
   if (!snapshot.exists) throw new ApiError(404, 'support_ticket_not_found', 'Support request not found');

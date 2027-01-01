@@ -789,6 +789,13 @@ async function findActiveMembership(uid: string): Promise<{ teamId: string; role
 }
 
 export async function getMyTeam(uid: string): Promise<{ team: MyTeamView | null; invitationsPending: number }> {
+  // Short per-user cache (called on Home/Esports/Team every focus). `invalidateTeams()`
+  // clears `team:my:*` on any membership/team mutation.
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached(`team:my:${uid}`, { ttl: TTL.SHORT }, () => loadMyTeam(uid));
+}
+
+async function loadMyTeam(uid: string): Promise<{ team: MyTeamView | null; invitationsPending: number }> {
   const membership = await findActiveMembership(uid);
   let invitationsPending = 0;
   try {
@@ -825,6 +832,11 @@ export async function getMyTeam(uid: string): Promise<{ team: MyTeamView | null;
 
 /** All active teams the signed-in user belongs to (for the eSports multi-team selector). */
 export async function getMyTeams(uid: string): Promise<{ teams: MyTeamView[] }> {
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached(`team:my:${uid}:all`, { ttl: TTL.SHORT }, () => loadMyTeams(uid));
+}
+
+async function loadMyTeams(uid: string): Promise<{ teams: MyTeamView[] }> {
   const db = firestore();
   const snap = await db
     .collection(ESPORTS.members)
@@ -1559,6 +1571,8 @@ async function writeAudit(
     reason?: string;
   },
 ): Promise<void> {
+  // Admin esports mutation (team/role/punishment/category) → drop admin caches.
+  void import('../lib/cache.js').then((c) => c.invalidateAdmin()).catch(() => undefined);
   await firestore().collection(ESPORTS.audit).doc().set({
     adminId: actor.uid,
     adminEmail: actor.email ?? '',
@@ -1597,6 +1611,19 @@ export async function listAuditLogs(limit = 50): Promise<AuditLogView[]> {
 /* ------------------------------------------------------------------ */
 
 export async function getAdminDashboard(): Promise<{
+  totalTeams: number;
+  byCategory: { id: string; name: string; count: number }[];
+  activeMembers: number;
+  pendingInvitations: number;
+  suspended: number;
+  banned: number;
+}> {
+  // Admin dashboard scans the full teams + invitations collections → cache it.
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached('admin:esports:dashboard', { ttl: TTL.ADMIN_DASHBOARD }, () => loadAdminDashboard());
+}
+
+async function loadAdminDashboard(): Promise<{
   totalTeams: number;
   byCategory: { id: string; name: string; count: number }[];
   activeMembers: number;
@@ -1697,6 +1724,19 @@ function isAdminCursor(d: unknown): d is AdminCursor {
  * Uses indexed queries where possible and a bounded scan only for broad name matches.
  */
 export async function adminListTeams(filter: {
+  q?: string;
+  categoryId?: string;
+  status?: TeamStatus;
+  cursor?: string;
+  limit?: number;
+}): Promise<{ teams: AdminTeamView[]; nextCursor: string | null; total: number; searchMode: string }> {
+  // Expensive (name scan + player search + member hydration) → short admin cache.
+  const { TTL, cached } = await import('../lib/cache.js');
+  const key = `admin:teams:${filter.q ?? ''}:${filter.categoryId ?? ''}:${filter.status ?? ''}:${filter.cursor ?? ''}:${filter.limit ?? 25}`;
+  return cached(key, { ttl: TTL.ADMIN_LIST }, () => loadAdminListTeams(filter));
+}
+
+async function loadAdminListTeams(filter: {
   q?: string;
   categoryId?: string;
   status?: TeamStatus;
@@ -2219,6 +2259,12 @@ export interface IntegrityIssue {
  *  - categories whose active team count exceeds their limit
  */
 export async function adminGetIntegrityReport(): Promise<{ issues: IntegrityIssue[]; checkedAt: string }> {
+  // Scans EVERY team + member + profile → the heaviest admin query → cache.
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached('admin:esports:integrity', { ttl: TTL.ADMIN_REPORT }, () => loadIntegrityReport());
+}
+
+async function loadIntegrityReport(): Promise<{ issues: IntegrityIssue[]; checkedAt: string }> {
   const db = firestore();
   const issues: IntegrityIssue[] = [];
   const [categories, teamsSnap, membersSnap] = await Promise.all([

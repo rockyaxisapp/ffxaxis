@@ -752,7 +752,14 @@ export async function createGroup(
 
 /** Builds conversation summaries for the Chats list. */
 export async function listConversationSummaries(userId: string): Promise<ConversationSummary[]> {
-  const memberSnap = await firestore()
+  // Per-user short cache so refocusing the Chats tab does not re-read Firestore.
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached(`chats:list:${userId}`, { ttl: TTL.SHORT }, () => buildConversationSummaries(userId));
+}
+
+async function buildConversationSummaries(userId: string): Promise<ConversationSummary[]> {
+  const db = firestore();
+  const memberSnap = await db
     .collection(CHAT_COLLECTIONS.members)
     .where('userId', '==', userId)
     .limit(500)
@@ -762,10 +769,45 @@ export async function listConversationSummaries(userId: string): Promise<Convers
 
   const memberRecords = memberSnap.docs.map((doc) => mapMember(doc.data()));
   const conversationIds = memberRecords.map((m) => m.conversationId);
-  const convRefs = conversationIds.map((id) => firestore().collection(CHAT_COLLECTIONS.conversations).doc(id));
-  const convSnaps = await firestore().getAll(...convRefs);
+  const convRefs = conversationIds.map((id) => db.collection(CHAT_COLLECTIONS.conversations).doc(id));
+  const convSnaps = await db.getAll(...convRefs);
 
   const memberByConv = new Map(memberRecords.map((m) => [m.conversationId, m]));
+
+  // Prefetch everything in parallel instead of a per-conversation N+1 loop:
+  //  - all group docs (getAll)
+  //  - all member lists (parallel queries)
+  //  - all referenced users (one deduped batch)
+  const groupIds = convSnaps.filter((c) => c.exists && c.data()?.type === 'group').map((c) => c.id);
+  const [groupSnaps, memberListSnaps] = await Promise.all([
+    groupIds.length ? db.getAll(...groupIds.map((id) => db.collection(CHAT_COLLECTIONS.groups).doc(id))).catch(() => []) : Promise.resolve([]),
+    Promise.all(groupIds.map((id) => db.collection(CHAT_COLLECTIONS.members).where('conversationId', '==', id).limit(500).get().catch(() => null))),
+  ]);
+  const groupById = new Map(groupSnaps.filter((g) => g.exists).map((g) => [g.id, mapGroup(g.id, g.data() ?? {}, g.id)]));
+  const membersByConv = new Map<string, ReturnType<typeof mapMember>[]>();
+  groupIds.forEach((id, i) => {
+    const snap = memberListSnaps[i];
+    membersByConv.set(id, snap ? snap.docs.map((d) => mapMember(d.data())) : []);
+  });
+
+  const privateOtherIds = new Set<string>();
+  const memberUids = new Set<string>();
+  for (const conv of convSnaps) {
+    if (!conv.exists) continue;
+    const data = conv.data() ?? {};
+    const participantIds: string[] = Array.isArray(data.participantIds)
+      ? data.participantIds.filter((v): v is string => typeof v === 'string')
+      : [];
+    if (data.type === 'group') {
+      for (const m of (membersByConv.get(conv.id) ?? []).slice(0, 5)) memberUids.add(m.userId);
+    } else {
+      const otherId = participantIds.find((id) => id !== userId) ?? '';
+      if (otherId) privateOtherIds.add(otherId);
+    }
+  }
+  const allUserUids = new Set<string>([...privateOtherIds, ...memberUids]);
+  const userById = new Map<string, ChatUser>(Object.entries(await getChatUsers(Array.from(allUserUids)).catch(() => ({}))));
+
   const summaries: ConversationSummary[] = [];
 
   for (const conv of convSnaps) {
@@ -788,18 +830,16 @@ export async function listConversationSummaries(userId: string): Promise<Convers
 
     if (type === 'private') {
       const otherId = participantIds.find((id) => id !== userId) ?? '';
-      const users = await getChatUsers([otherId]);
-      otherUser = users[otherId] ?? { uid: otherId, username: 'player', realName: 'Player', avatar: '' };
+      otherUser = userById.get(otherId) ?? { uid: otherId, username: 'player', realName: 'Player', avatar: '' };
       title = otherUser.realName;
       picture = otherUser.avatar;
     } else {
-      group = await getGroup(convId);
+      group = groupById.get(convId) ?? null;
       title = group?.name ?? 'Group';
       picture = group?.picture ?? '';
-      const memberDocs = await listMembers(convId);
+      const memberDocs = membersByConv.get(convId) ?? [];
       memberCount = memberDocs.length;
-      const users = await getChatUsers(memberDocs.slice(0, 5).map((m) => m.userId));
-      members = memberDocs.slice(0, 5).map((m) => users[m.userId]).filter(Boolean) as ChatUser[];
+      members = memberDocs.slice(0, 5).map((m) => userById.get(m.userId)).filter(Boolean) as ChatUser[];
     }
 
     const last = data.lastMessage as Record<string, unknown> | null | undefined;
@@ -1111,6 +1151,9 @@ export async function sendMessage(
     }
   }
   await batch.commit();
+
+  // A new message changes every member's chat-list preview/unread → drop their cached lists.
+  void import('../lib/cache.js').then((c) => c.invalidateChatLists(members.map((m) => m.userId))).catch(() => undefined);
 
   void group;
   return mapMessage(ref.id, { ...doc, createdAt: Timestamp.now() }, userId);
@@ -1820,6 +1863,12 @@ export interface ChatStats {
 }
 
 export async function getChatStats(): Promise<ChatStats> {
+  // Heavy aggregate (counts + multiple collection reads) → short admin cache.
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached('admin:chats:stats', { ttl: TTL.ADMIN_DASHBOARD }, () => loadChatStats());
+}
+
+async function loadChatStats(): Promise<ChatStats> {
   const db = firestore();
   const [convSnap, groupsSnap, membersCount, messagesCount, reportsSnap, modSnap, callsSnap] = await Promise.all([
     db.collection(CHAT_COLLECTIONS.conversations).limit(1000).get(),
@@ -1873,6 +1922,12 @@ export async function getChatStats(): Promise<ChatStats> {
 
 /** Admin: list all groups with stats. */
 export async function adminListGroups(): Promise<Array<GroupInfo & { memberCount: number }>> {
+  // Admin groups list (all groups + per-group member counts) → short admin cache.
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached('admin:chats:groups', { ttl: TTL.ADMIN_LIST }, () => loadAdminListGroups());
+}
+
+async function loadAdminListGroups(): Promise<Array<GroupInfo & { memberCount: number }>> {
   const snapshot = await firestore().collection(CHAT_COLLECTIONS.groups).limit(500).get();
   const groups = await Promise.all(
     snapshot.docs.map(async (doc) => {

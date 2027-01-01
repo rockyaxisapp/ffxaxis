@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { getApps, initializeApp, cert, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { instrumentFirestore } from './firebase_metrics.js';
 import { getEnv } from './env.js';
 
 /**
@@ -114,7 +115,14 @@ export function firebaseAuth() {
   return getAuth();
 }
 
+let instrumentedDb: ReturnType<typeof getFirestore> | null = null;
+
 export function firestore() {
   initFirebase();
-  return getFirestore();
+  if (!instrumentedDb) {
+    const raw = getFirestore();
+    // Count Firestore document reads so /api/health can show read-reduction stats.
+    instrumentedDb = instrumentFirestore(raw);
+  }
+  return instrumentedDb;
 }

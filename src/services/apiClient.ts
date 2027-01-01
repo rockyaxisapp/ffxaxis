@@ -58,6 +58,16 @@ function shouldCacheApiGet(path: string): boolean {
   return !/\/(?:calls|messages|presence|location|nearby|receipts|active-call|credentials|availability|eligibility)(?:\/|$)/i.test(route);
 }
 
+/** Per-path cache TTL (ms): static content longer, fast-changing feeds shorter. */
+function apiCacheTtlFor(path: string): number {
+  const route = path.split('?')[0] ?? path;
+  // Mostly-static (change only when an admin edits): store, categories, settings, announcements, teams lists.
+  if (/\/api\/(sensi|esports\/categories|match-categories|settings|admin\/settings)/i.test(route)) return 5 * 60_000; // 5 min
+  if (/\/api\/(community\/announcements|home|esports\/teams|matches)/i.test(route)) return 2 * 60_000; // 2 min
+  if (/\/api\/(me|esports\/team\/me)/i.test(route)) return 20_000; // 20 s (own profile/team)
+  return CACHE_TTL_MS.api;
+}
+
 async function invalidateApiCache(path: string): Promise<void> {
   const route = path.split('?')[0] ?? path;
   const segments = route.split('/').filter(Boolean);
@@ -269,18 +279,19 @@ export async function apiRequest<T>(
 
   if (method === 'GET' && options.cache !== false && shouldCacheApiGet(path)) {
     const key = `api:${path.startsWith('/') ? path : `/${path}`}`;
+    // TTL by data class: mostly-static content (store, announcements, teams,
+    // categories, settings) is cached much longer than fast-changing feeds.
+    const ttlMs = apiCacheTtlFor(path);
     const cacheOptions = {
-      ttlMs: CACHE_TTL_MS.api,
-      persist: false,
+      ttlMs,
+      persist: true,
     };
     const result = await cachedGet(key, fetchData, {
       ...cacheOptions,
       force: options.forceRefresh,
     });
-    if (result.stale) {
-      const fresh = await cachedGet(key, fetchData, { ...cacheOptions, force: true });
-      return fresh.data;
-    }
+    // Stale-but-present data is served immediately; refresh runs in background
+    // (cachedGet already kicks one off) — don't block the UI on a network round-trip.
     return result.data;
   }
 

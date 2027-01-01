@@ -1800,6 +1800,8 @@ export async function logCommunityActivity(
   target: string,
   details: Record<string, unknown> = {},
 ): Promise<void> {
+  // Any admin/community mutation invalidates the admin-panel caches.
+  void import('../lib/cache.js').then((c) => c.invalidateAdmin()).catch(() => undefined);
   try {
     await firestore().collection(COMMUNITY_COLLECTIONS.activityLogs).add({
       action,

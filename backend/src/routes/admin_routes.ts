@@ -93,18 +93,19 @@ function actor(req: Express.Request) {
 adminRouter.get(
   '/overview',
   asyncHandler(async (_req, res) => {
-    const db = firestore();
-    const [users, ramCategories, products, devices, activity] = await Promise.all([
-      db.collection('users').count().get(),
-      listRamCategories(true),
-      listProducts(true),
-      countDevices().catch(() => 0),
-      listAdminActivity(20),
-    ]);
+    // Dashboard aggregate — short shared cache (invalidated on admin mutations).
+    const { TTL, cached } = await import('../lib/cache.js');
+    const data = await cached('admin:overview', { ttl: TTL.ADMIN_DASHBOARD }, async () => {
+      const db = firestore();
+      const [users, ramCategories, products, devices, activity] = await Promise.all([
+        db.collection('users').count().get(),
+        listRamCategories(true),
+        listProducts(true),
+        countDevices().catch(() => 0),
+        listAdminActivity(20),
+      ]);
 
-    res.json({
-      ok: true,
-      data: {
+      return {
         totalUsers: users.data().count,
         totalDevices: devices,
         freeProducts: products.filter((p) => p.tier === 'free' && p.isPublished).length,
@@ -112,8 +113,9 @@ adminRouter.get(
         totalProducts: products.length,
         ramCategories: ramCategories.length,
         recentActivity: activity,
-      },
+      };
     });
+    res.json({ ok: true, data });
   }),
 );
 

@@ -944,6 +944,20 @@ export async function adminListMatches(filter: {
   cursor?: string;
   limit?: number;
 }): Promise<AdminMatchPage> {
+  // Reads ALL matches + categories → short admin cache keyed by filter.
+  const { TTL, cached } = await import('../lib/cache.js');
+  const key = `admin:matches:${filter.status ?? ''}:${filter.categoryId ?? ''}:${filter.q ?? ''}:${filter.competitionType ?? ''}:${filter.cursor ?? ''}:${filter.limit ?? 25}`;
+  return cached(key, { ttl: TTL.ADMIN_LIST }, () => loadAdminListMatches(filter));
+}
+
+async function loadAdminListMatches(filter: {
+  status?: MatchStatus;
+  categoryId?: string;
+  q?: string;
+  competitionType?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<AdminMatchPage> {
   await ensureDefaultMatchData();
   const d = db();
   const pageSize = Math.min(Math.max(filter.limit ?? 25, 1), 100);
@@ -988,6 +1002,26 @@ export async function adminListMatches(filter: {
 /* ------------------------------------------------------------------ */
 
 export async function getMatchDashboard(): Promise<{
+  totalMatches: number;
+  active: number;
+  playing: number;
+  expired: number;
+  success: number;
+  draft: number;
+  cancelled: number;
+  totalRegistrations: number;
+  totalRegisteredPlayers: number;
+  pendingReports: number;
+  pendingDisputes: number;
+  publishedResults: number;
+  pendingResults: number;
+}> {
+  // Reads all matches + registrations + reports + disputes + results → cache.
+  const { TTL, cached } = await import('../lib/cache.js');
+  return cached('admin:matches:dashboard', { ttl: TTL.ADMIN_DASHBOARD }, () => loadMatchDashboard());
+}
+
+async function loadMatchDashboard(): Promise<{
   totalMatches: number;
   active: number;
   playing: number;
