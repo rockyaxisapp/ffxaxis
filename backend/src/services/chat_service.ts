@@ -2,6 +2,7 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
 import { ApiError } from '../lib/errors.js';
 import { firestore } from '../lib/firebase.js';
+import { permissionsForMember } from './group_access.js';
 import {
   DELETE_FOR_EVERYONE_MINUTES,
   EDIT_LIMIT_MINUTES,
@@ -164,7 +165,7 @@ export interface GroupInfo {
 export interface MemberRecord {
   conversationId: string;
   userId: string;
-  role: 'owner' | 'admin' | 'moderator' | 'member';
+  role: 'owner' | 'admin' | 'manager' | 'moderator' | 'member';
   isPinned: boolean;
   muted: boolean;
   mutedUntil: string | null;
@@ -944,6 +945,20 @@ export async function canSendMessage(
   const group = await getGroup(conversationId);
   if (!group) return true; // private conversation
   if (group.archived) return false;
+
+  // Advanced role-permission engine: if this group configures role permissions
+  // (or a per-member override), that is the source of truth.
+  try {
+    const docSnap = await firestore().collection(CHAT_COLLECTIONS.groups).doc(conversationId).get();
+    const g = docSnap.data() ?? {};
+    const hasAdvanced = Boolean(g.rolePermissions) || Boolean(g.memberPermissionOverrides?.[member.userId]);
+    if (hasAdvanced) {
+      return permissionsForMember(g as never, member.userId, member.role as never).has('send_messages');
+    }
+  } catch {
+    // fall through to legacy check
+  }
+
   if (group.whoCanSendMessages === 'everyone') return true;
   if (group.whoCanSendMessages === 'admins') {
     return member.role === 'owner' || member.role === 'admin';
@@ -1490,7 +1505,7 @@ export async function setGroupMemberRole(
   userId: string,
   conversationId: string,
   targetId: string,
-  role: 'admin' | 'moderator' | 'member',
+  role: 'admin' | 'manager' | 'moderator' | 'member',
 ): Promise<void> {
   const member = await requireMember(conversationId, userId);
   const group = await getGroup(conversationId);
@@ -1510,6 +1525,22 @@ export async function setGroupMemberRole(
     await firestore().collection(CHAT_COLLECTIONS.groups).doc(conversationId).update({ adminIds: FieldValue.arrayUnion(targetId) });
   } else {
     await firestore().collection(CHAT_COLLECTIONS.groups).doc(conversationId).update({ adminIds: FieldValue.arrayRemove(targetId) });
+  }
+}
+
+/** Admin/panel override: change a member's group role without requiring membership. */
+export async function adminSetGroupMemberRole(
+  conversationId: string,
+  targetId: string,
+  role: 'admin' | 'manager' | 'moderator' | 'member',
+): Promise<void> {
+  const target = await getMember(conversationId, targetId);
+  if (!target) throw new ApiError(404, 'member_not_found', 'Member not found');
+  await firestore().collection(CHAT_COLLECTIONS.members).doc(memberDocId(conversationId, targetId)).update({ role });
+  if (role === 'admin') {
+    await firestore().collection(CHAT_COLLECTIONS.groups).doc(conversationId).update({ adminIds: FieldValue.arrayUnion(targetId) });
+  } else {
+    await firestore().collection(CHAT_COLLECTIONS.groups).doc(conversationId).update({ adminIds: FieldValue.arrayRemove(targetId) }).catch(() => undefined);
   }
 }
 
@@ -1882,6 +1913,21 @@ export async function adminCreateGroup(adminId: string, input: {
   joinPolicy: 'invite_only' | 'open' | 'auto';
   adminIds: string[];
   memberIds: string[];
+  // Advanced group access fields (optional, backward-compatible).
+  visibilityMode?: string;
+  rankAccess?: Record<string, string>;
+  defaultRankAccess?: string;
+  rolePermissions?: Record<string, string[]>;
+  customRoles?: string[];
+  memberPermissionOverrides?: Record<string, string[]>;
+  maxMembers?: number;
+  publicCanViewAnnouncements?: boolean;
+  requireApproval?: boolean;
+  coverImageUrl?: string;
+  category?: string;
+  links?: { label: string; url: string }[];
+  socials?: Record<string, string>;
+  status?: string;
 }): Promise<GroupInfo> {
   const group = await createGroup(adminId, {
     name: input.name,
@@ -1904,6 +1950,14 @@ export async function adminCreateGroup(adminId: string, input: {
     whoCanSendMessages: input.whoCanSendMessages,
     updatedAt: FieldValue.serverTimestamp(),
   };
+  // Persist any advanced access/visibility/profile fields that were provided.
+  for (const key of [
+    'visibilityMode', 'rankAccess', 'defaultRankAccess', 'rolePermissions', 'customRoles', 'memberPermissionOverrides',
+    'maxMembers', 'publicCanViewAnnouncements', 'requireApproval', 'coverImageUrl', 'category', 'links', 'socials', 'status',
+  ] as const) {
+    const value = (input as Record<string, unknown>)[key];
+    if (value !== undefined) update[key] = value;
+  }
   await firestore().collection(CHAT_COLLECTIONS.groups).doc(group.conversationId).update(update);
 
   // Assign admin roles for selected admins (owner stays the creating admin).
@@ -2485,4 +2539,113 @@ export async function getConversationPreferences(uid: string, conversationId: st
 
 export async function getChatUsersSafe(uids: string[]): Promise<Record<string, ChatUser>> {
   return getChatUsers(uids);
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Group access helpers (advanced Group Management)                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * System-side add of a member (used by self-join after approval / direct join).
+ * No caller membership check — the caller (route) has already validated the
+ * group access rules (rank access + approval + limits).
+ */
+export async function systemAddGroupMember(
+  conversationId: string,
+  targetUid: string,
+  role: 'admin' | 'moderator' | 'member' = 'member',
+): Promise<void> {
+  const db = firestore();
+  const ref = db.collection(CHAT_COLLECTIONS.members).doc(memberDocId(conversationId, targetUid));
+  const existing = await ref.get();
+  if (existing.exists && existing.data()?.status !== 'removed') return;
+  await ref.set({
+    conversationId,
+    userId: targetUid,
+    role,
+    isPinned: false,
+    muted: false,
+    mutedUntil: null,
+    unreadCount: 0,
+    lastReadAt: null,
+    joinedAt: FieldValue.serverTimestamp(),
+  });
+  await db
+    .collection(CHAT_COLLECTIONS.conversations)
+    .doc(conversationId)
+    .update({ participantIds: FieldValue.arrayUnion(targetUid), memberCount: FieldValue.increment(1) })
+    .catch(() => undefined);
+}
+
+/** Removes a member from a group (system-side; used by leave / approval rejection). */
+export async function systemRemoveGroupMember(conversationId: string, targetUid: string): Promise<void> {
+  const db = firestore();
+  await db.collection(CHAT_COLLECTIONS.members).doc(memberDocId(conversationId, targetUid)).delete();
+  await db
+    .collection(CHAT_COLLECTIONS.conversations)
+    .doc(conversationId)
+    .update({ participantIds: FieldValue.arrayRemove(targetUid), memberCount: FieldValue.increment(-1) })
+    .catch(() => undefined);
+}
+
+/**
+ * Shares an existing match into a group: posts a `match` message containing the
+ * match id + a summary snapshot (so the app renders a match card) and broadcasts
+ * it over the real-time gateway. Permission is checked by the caller.
+ */
+export async function sendGroupMatchShare(
+  senderId: string,
+  conversationId: string,
+  matchId: string,
+  note = '',
+): Promise<ChatMessage> {
+  const db = firestore();
+  const matchSnap = await db.collection('esportsMatches').doc(matchId).get();
+  const m = matchSnap.data() ?? {};
+  const title = String(m.title ?? 'Match');
+  const summary = {
+    matchId,
+    title,
+    categoryId: String(m.categoryId ?? ''),
+    categoryName: String(m.categoryName ?? ''),
+    status: String(m.status ?? ''),
+    matchDate: String(m.schedule?.matchDate ?? ''),
+    startTime: String(m.schedule?.startTime ?? ''),
+    coverImageUrl: String(m.coverImageUrl ?? ''),
+    note,
+  };
+  const sender = await getChatUser(senderId);
+  const now = FieldValue.serverTimestamp();
+  const ref = db.collection(CHAT_COLLECTIONS.messages).doc();
+  await ref.set({
+    conversationId,
+    senderId,
+    senderName: sender.realName || sender.username,
+    senderAvatar: sender.avatar,
+    type: 'match',
+    text: note || `Shared match: ${title}`,
+    attachment: {
+      url: `/matches/${matchId}`,
+      name: title,
+      type: 'match',
+      matchShare: summary,
+    },
+    createdAt: now,
+    editedAt: null,
+    deletedAt: null,
+    deletedForEveryone: false,
+    replyToMessageId: null,
+    reactions: {},
+  });
+  const saved = await ref.get();
+  const message = mapMessage(saved.id, saved.data() ?? {}, senderId);
+  // Broadcast to the conversation room so members see it live.
+  try {
+    const { notifyConversation } = await import('../realtime/chat_gateway.js');
+    notifyConversation(conversationId, { type: 'message', conversationId, message });
+  } catch {
+    // best effort
+  }
+  return message;
 }

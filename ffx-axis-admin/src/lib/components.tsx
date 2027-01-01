@@ -23,6 +23,7 @@ const NAV: { href: string; label: string; icon: string }[] = [
   { href: '/overrides', label: 'Overrides', icon: '🧩' },
   { href: '/chats', label: 'Chats', icon: '💬' },
   { href: '/chats/groups', label: 'Group Management', icon: '👥' },
+  { href: '/advanced-groups', label: 'Advanced Groups', icon: '🛡️' },
   { href: '/activity', label: 'Activity', icon: '📋' },
   { href: '/users', label: 'Users & Deletion', icon: '👤' },
   { href: '/admin-roles', label: 'Admin Roles', icon: '🛡️' },

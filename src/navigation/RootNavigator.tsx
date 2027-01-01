@@ -28,6 +28,8 @@ import ConversationScreen from '../screens/ConversationScreen';
 import NewChatScreen from '../screens/NewChatScreen';
 import NewGroupScreen from '../screens/NewGroupScreen';
 import GroupInfoScreen from '../screens/GroupInfoScreen';
+import GroupDiscoveryScreen from '../screens/GroupDiscoveryScreen';
+import ShareMatchScreen from '../screens/ShareMatchScreen';
 import UserProfileScreen from '../screens/UserProfileScreen';
 import EditProfileScreen from '../screens/EditProfileScreen';
 import SearchPlayersScreen from '../screens/SearchPlayersScreen';
@@ -138,6 +140,16 @@ function MainApp() {
       <MainStack.Screen
         name="GroupInfo"
         component={GroupInfoScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="GroupDiscovery"
+        component={GroupDiscoveryScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="ShareMatch"
+        component={ShareMatchScreen}
         options={{ contentStyle: { backgroundColor: '#05070D' } }}
       />
       <MainStack.Screen

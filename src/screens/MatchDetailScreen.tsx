@@ -368,6 +368,14 @@ export default function MatchDetailScreen() {
             >
               <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={17} color={saved ? colors.warning : colors.white} />
             </Pressable>
+            <Pressable
+              onPress={() => navigation.navigate('ShareMatch', { matchId: match.id, title: match.title })}
+              style={styles.saveBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Share match to a group"
+            >
+              <Ionicons name="share-social-outline" size={17} color={colors.white} />
+            </Pressable>
           </View>
           <View style={styles.heroBottom}>
             <Text style={styles.heroTitle}>{match.title}</Text>

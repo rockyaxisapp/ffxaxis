@@ -857,6 +857,40 @@ export default function ConversationScreen() {
                       />
                     </Pressable>
                   ) : null}
+                  {item.type === 'match' && item.attachment ? (
+                    <Pressable
+                      onPress={() => {
+                        const mid = item.attachment?.matchShare?.matchId;
+                        if (mid) navigation.navigate('MatchDetail', { matchId: mid });
+                      }}
+                      style={styles.matchCard}
+                      accessibilityRole="button"
+                      accessibilityLabel="Open shared match"
+                    >
+                      {item.attachment.matchShare?.coverImageUrl ? (
+                        <Image source={{ uri: item.attachment.matchShare.coverImageUrl }} style={styles.matchCardCover} />
+                      ) : (
+                        <View style={[styles.matchCardCover, styles.matchCardCoverFallback]}>
+                          <Ionicons name="game-controller" size={26} color={colors.primaryBright} />
+                        </View>
+                      )}
+                      <View style={styles.matchCardBody}>
+                        <Text style={styles.matchCardKind}>SHARED MATCH</Text>
+                        <Text style={styles.matchCardTitle} numberOfLines={1}>
+                          {item.attachment.matchShare?.title || 'Match'}
+                        </Text>
+                        <Text style={styles.matchCardMeta} numberOfLines={1}>
+                          {[item.attachment.matchShare?.categoryName, item.attachment.matchShare?.matchDate, item.attachment.matchShare?.startTime]
+                            .filter(Boolean)
+                            .join(' · ') || 'Tap to view'}
+                        </Text>
+                        <View style={styles.matchCardOpenRow}>
+                          <Text style={styles.matchCardOpenText}>Open match</Text>
+                          <Ionicons name="chevron-forward" size={14} color={colors.primaryBright} />
+                        </View>
+                      </View>
+                    </Pressable>
+                  ) : null}
                   {item.type === 'video' && item.attachment ? (
                     <Pressable onPress={() => void Linking.openURL(item.attachment!.url)} style={styles.videoAttachment}>
                       <Ionicons name="play-circle" size={38} color={colors.white} />
@@ -1404,6 +1438,22 @@ const styles = StyleSheet.create({
   messageTime: { color: 'rgba(255,255,255,0.65)', fontSize: 10 },
   editedLabel: { color: 'rgba(255,255,255,0.65)', fontSize: 10, marginLeft: 4 },
   imageAttachment: { width: 220, height: 160, borderRadius: radius.md, marginBottom: 4 },
+  matchCard: {
+    width: 240,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(12,20,36,0.95)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,182,255,0.3)',
+  },
+  matchCardCover: { width: '100%', height: 96 },
+  matchCardCoverFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(56,182,255,0.12)' },
+  matchCardBody: { padding: spacing.sm },
+  matchCardKind: { color: colors.primaryBright, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.8 },
+  matchCardTitle: { color: colors.white, fontWeight: '800', fontSize: 13.5, marginTop: 2 },
+  matchCardMeta: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  matchCardOpenRow: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 6 },
+  matchCardOpenText: { color: colors.primaryBright, fontWeight: '800', fontSize: 11.5 },
   videoAttachment: {
     width: 220,
     height: 140,

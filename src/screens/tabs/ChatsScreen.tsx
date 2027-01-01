@@ -187,6 +187,13 @@ export default function ChatsScreen() {
           ) : null}
         </View>
         <Pressable
+          onPress={() => navigation.navigate('GroupDiscovery')}
+          style={({ pressed }) => [styles.toolBtn, pressed && { opacity: 0.7 }]}
+          accessibilityLabel="Discover groups"
+        >
+          <Ionicons name="search-outline" size={20} color={colors.primaryBright} />
+        </Pressable>
+        <Pressable
           onPress={() => navigation.navigate('NewGroup')}
           style={({ pressed }) => [styles.toolBtn, styles.toolBtnAccent, pressed && { opacity: 0.7 }]}
           accessibilityLabel="Create group"

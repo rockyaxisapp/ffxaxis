@@ -198,6 +198,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
+      // Group events → open the relevant group (conversation) screen.
+      if (
+        ['group_message', 'group_announcement', 'group_match_shared', 'group_join_approved', 'group_join_rejected', 'group_member', 'group_join_request'].includes(type) &&
+        str('conversationId')
+      ) {
+        navigateToConversation({
+          conversationId: str('conversationId'),
+          title: str('groupName') || 'Group',
+          isGroup: true,
+        });
+        return;
+      }
       if (type === 'match' && str('matchId')) {
         navigateToMatchDetail(str('matchId'));
         return;

@@ -394,3 +394,53 @@ export async function uploadChatMedia(
     xhr.send(form);
   });
 }
+
+
+/* --------------------------- advanced group access --------------------------- */
+
+export interface GroupAccessInfo {
+  isMember: boolean;
+  role: string | null;
+  muted: boolean;
+  permissions: string[];
+  rankId: string | null;
+  canSee: boolean;
+  canJoinDirectly: boolean;
+  needsApproval: boolean;
+  canViewMessages: boolean;
+  visibilityMode: string | null;
+}
+
+/** Groups visible to the caller given their team rank + group visibility. */
+export async function fetchDiscoverGroups(): Promise<{ groups: GroupInfo[]; rankId: string | null }> {
+  return apiRequest<{ groups: GroupInfo[]; rankId: string | null }>('/api/groups/discover');
+}
+
+/** Caller's access/eligibility for a group (join/request/view-only state). */
+export async function fetchGroupAccess(conversationId: string): Promise<GroupAccessInfo> {
+  return apiRequest<GroupAccessInfo>(`/api/groups/${encodeURIComponent(conversationId)}/access`);
+}
+
+/** Join directly or create a join request. */
+export async function requestOrJoinGroup(conversationId: string, message = ''): Promise<{ joined: boolean; pending: boolean }> {
+  return apiRequest<{ joined: boolean; pending: boolean }>(`/api/groups/${encodeURIComponent(conversationId)}/join`, {
+    method: 'POST',
+    body: { message },
+  });
+}
+
+export async function cancelJoinRequest(conversationId: string): Promise<void> {
+  await apiRequest(`/api/groups/${encodeURIComponent(conversationId)}/join`, { method: 'DELETE' });
+}
+
+export async function leaveGroupAdvanced(conversationId: string): Promise<void> {
+  await apiRequest(`/api/groups/${encodeURIComponent(conversationId)}/leave`, { method: 'POST' });
+}
+
+export async function fetchGroupAnnouncements(conversationId: string): Promise<{ announcements: { id: string; title: string; body: string; pinned: boolean; authorName: string; createdAt: string | null }[] }> {
+  return apiRequest(`/api/groups/${encodeURIComponent(conversationId)}/announcements`);
+}
+
+export async function shareMatchToGroups(matchId: string, conversationIds: string[], note = ''): Promise<{ shared: string[]; skipped: { conversationId: string; reason: string }[] }> {
+  return apiRequest('/api/groups/share-match', { method: 'POST', body: { matchId, conversationIds, note } });
+}

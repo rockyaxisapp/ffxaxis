@@ -51,6 +51,8 @@ export type MainStackParamList = {
   NewChat: undefined;
   NewGroup: undefined;
   GroupInfo: { conversationId: string };
+  GroupDiscovery: undefined;
+  ShareMatch: { matchId: string; title?: string };
   UserProfile: { userId: string };
   EditProfile: undefined;
   SearchPlayers: undefined;

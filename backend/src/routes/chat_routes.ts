@@ -169,6 +169,20 @@ chatRouter.post(
         const { getGroup, getChatUser } = await import('../services/chat_service.js');
         const group = await getGroup(req.params.id ?? '').catch(() => null);
         const sender = await getChatUser(message.senderId).catch(() => null);
+        if (group) {
+          // Group message: mute-aware + group membership(see group_notify).
+          const { notifyGroupMessage } = await import('../services/group_notify.js');
+          await notifyGroupMessage({
+            conversationId: req.params.id ?? '',
+            messageId: message.id,
+            senderId: message.senderId,
+            senderName: sender?.realName || sender?.username || 'Member',
+            senderAvatar: message.senderAvatar || sender?.avatar,
+            type: message.type,
+            text: message.text,
+          });
+          return;
+        }
         await pushChatMessageNotification({
           conversationId: req.params.id ?? '',
           messageId: message.id,
@@ -177,8 +191,7 @@ chatRouter.post(
           senderAvatar: message.senderAvatar || sender?.avatar,
           type: message.type,
           text: message.text,
-          isGroup: Boolean(group),
-          groupName: group?.name,
+          isGroup: false,
         });
       } catch {
         // best-effort

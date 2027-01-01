@@ -199,6 +199,103 @@ export const PinConversationSchema = z
 
 /* ------------- admin schemas ------------- */
 
+/* ------------- advanced group access / permissions (Phase: Group Mgmt) ------------- */
+
+/** Visibility mode: public (discoverable), private (members only), restricted (rank-limited), invite_only, approval. */
+export const GroupVisibilityModeSchema = z.enum(['public', 'private', 'restricted', 'invite_only', 'approval']);
+/** Per-rank access level relative to a group. */
+export const RankAccessSchema = z.enum(['hidden', 'view_only', 'view_join_approval', 'join_auto', 'full']);
+export const GroupRoleSchema = z.enum(['owner', 'admin', 'manager', 'moderator', 'member']);
+export const GroupPermissionSchema = z.enum([
+  'send_messages',
+  'delete_messages',
+  'edit_others_messages',
+  'pin_messages',
+  'publish_announcements',
+  'add_remove_members',
+  'approve_join_requests',
+  'invite_members',
+  'manage_group_info',
+  'manage_roles_permissions',
+  'share_matches',
+  'manage_settings',
+]);
+
+/** Rank access map: { [rankId]: accessLevel } — dynamic, supports any admin-created rank. */
+export const RankAccessMapSchema = z.record(z.string().trim().min(1).max(80), RankAccessSchema);
+
+/** Role → permission list. */
+export const RolePermissionsSchema = z.record(z.string().trim().min(1).max(40), z.array(GroupPermissionSchema).max(20));
+/** Names of custom roles the admin created for a group (in addition to the 5 defaults). */
+export const CustomRolesSchema = z.array(z.string().trim().min(2).max(40)).max(20);
+
+const httpLink = z.string().trim().max(2048).refine((v) => v === '' || /^https?:\/\//i.test(v), { message: 'Link must be http(s)' });
+
+export const GroupLinkSchema = z.object({ label: z.string().trim().min(1).max(40), url: httpLink.refine((v) => v.length > 0) }).strict();
+
+export const GroupSocialSchema = z
+  .object({
+    instagram: httpLink.optional(),
+    youtube: httpLink.optional(),
+    discord: httpLink.optional(),
+    whatsapp: httpLink.optional(),
+    facebook: httpLink.optional(),
+    twitter: httpLink.optional(),
+  })
+  .partial()
+  .strict();
+
+export const GroupAdvancedSchema = z
+  .object({
+    visibilityMode: GroupVisibilityModeSchema.optional(),
+    /** rankId → access level (dynamic; any admin-created team rank id works). */
+    rankAccess: RankAccessMapSchema.optional(),
+    /** Default access for ranks not listed. */
+    defaultRankAccess: RankAccessSchema.optional(),
+    /** Role → permissions. Owner always has all permissions. */
+    rolePermissions: RolePermissionsSchema.optional(),
+    customRoles: CustomRolesSchema.optional(),
+    /** Per-member permission overrides: { uid: [permission...] } — replaces their role perms when set. */
+    memberPermissionOverrides: z.record(z.string().trim().min(1).max(128), z.array(GroupPermissionSchema).max(20)).optional(),
+    /** Maximum members (0 = unlimited). */
+    maxMembers: z.number().int().min(0).max(100000).optional(),
+    /** Whether non-members can see selected public content (announcements). */
+    publicCanViewAnnouncements: z.boolean().optional(),
+    /** Whether new members must be approved by an admin/manager/moderator. */
+    requireApproval: z.boolean().optional(),
+    // Profile fields
+    coverImageUrl: httpLink.optional(),
+    category: z.string().trim().max(40).optional(),
+    links: z.array(GroupLinkSchema).max(10).optional(),
+    socials: GroupSocialSchema.optional(),
+    status: z.enum(['active', 'inactive', 'archived']).optional(),
+  })
+  .partial()
+  .strict();
+
+/** Join request input (user). */
+export const GroupJoinRequestSchema = z.object({ message: z.string().trim().max(300).default('') }).strict();
+/** Admin decision on a join request. */
+export const GroupJoinDecisionSchema = z.object({ decision: z.enum(['approved', 'rejected']) }).strict();
+/** Admin role assignment by username (supports custom role names). */
+export const GroupRoleAssignSchema = z
+  .object({ username: z.string().trim().min(1).max(64), role: z.string().trim().min(1).max(40) })
+  .strict();
+/** Share a match into one or more groups. */
+export const ShareMatchToGroupsSchema = z
+  .object({
+    matchId: z.string().trim().min(1).max(128),
+    conversationIds: z.array(z.string().trim().min(1).max(128)).min(1).max(20),
+    note: z.string().trim().max(300).default(''),
+  })
+  .strict();
+/** Publish a group announcement. */
+export const GroupAnnouncementSchema = z
+  .object({ title: z.string().trim().min(2).max(120), body: z.string().trim().min(1).max(4000), pinned: z.boolean().default(false) })
+  .strict();
+/** Member mute. */
+export const GroupMemberMuteSchema = z.object({ muted: z.boolean() }).strict();
+
 export const AdminGroupCreateSchema = z
   .object({
     name: z.string().trim().min(2).max(80),
@@ -217,6 +314,21 @@ export const AdminGroupCreateSchema = z
     joinPolicy: z.enum(['invite_only', 'open', 'auto']).default('invite_only'),
     adminIds: z.array(z.string().trim().min(1).max(128)).max(50).default([]),
     memberIds: z.array(z.string().trim().min(1).max(128)).max(5000).default([]),
+    // Advanced (all optional → backward compatible)
+    visibilityMode: GroupVisibilityModeSchema.optional(),
+    rankAccess: RankAccessMapSchema.optional(),
+    defaultRankAccess: RankAccessSchema.optional(),
+    rolePermissions: RolePermissionsSchema.optional(),
+    customRoles: CustomRolesSchema.optional(),
+    memberPermissionOverrides: z.record(z.string().trim().min(1).max(128), z.array(GroupPermissionSchema).max(20)).optional(),
+    maxMembers: z.number().int().min(0).max(100000).optional(),
+    publicCanViewAnnouncements: z.boolean().optional(),
+    requireApproval: z.boolean().optional(),
+    coverImageUrl: httpLink.optional(),
+    category: z.string().trim().max(40).optional(),
+    links: z.array(GroupLinkSchema).max(10).optional(),
+    socials: GroupSocialSchema.optional(),
+    status: z.enum(['active', 'inactive', 'archived']).optional(),
   })
   .strict();
 
@@ -239,6 +351,21 @@ export const AdminGroupPatchSchema = z
     whoCanSendMessages: z.enum(['everyone', 'admins', 'selected']).optional(),
     senderRoles: z.array(z.enum(['admins', 'moderators', 'members'])).max(3).optional(),
     whoCanManageMembership: z.enum(['owner', 'admins']).optional(),
+    // Advanced (optional, merged into the group doc)
+    visibilityMode: GroupVisibilityModeSchema.optional(),
+    rankAccess: RankAccessMapSchema.optional(),
+    defaultRankAccess: RankAccessSchema.optional(),
+    rolePermissions: RolePermissionsSchema.optional(),
+    customRoles: CustomRolesSchema.optional(),
+    memberPermissionOverrides: z.record(z.string().trim().min(1).max(128), z.array(GroupPermissionSchema).max(20)).optional(),
+    maxMembers: z.number().int().min(0).max(100000).optional(),
+    publicCanViewAnnouncements: z.boolean().optional(),
+    requireApproval: z.boolean().optional(),
+    coverImageUrl: httpLink.optional(),
+    category: z.string().trim().max(40).optional(),
+    links: z.array(GroupLinkSchema).max(10).optional(),
+    socials: GroupSocialSchema.optional(),
+    status: z.enum(['active', 'inactive', 'archived']).optional(),
   })
   .strict()
   .refine((value) => Object.values(value).some((v) => v !== undefined), {

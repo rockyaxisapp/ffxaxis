@@ -15,6 +15,18 @@ export interface ChatUser {
   avatar: string;
 }
 
+export interface MatchShareData {
+  matchId: string;
+  title: string;
+  categoryId?: string;
+  categoryName?: string;
+  status?: string;
+  matchDate?: string;
+  startTime?: string;
+  coverImageUrl?: string;
+  note?: string;
+}
+
 export interface MessageAttachment {
   url: string;
   mimeType: string;
@@ -24,6 +36,9 @@ export interface MessageAttachment {
   height?: number;
   durationMs?: number;
   waveform?: number[];
+  /** Present on messages of type 'match' (shared match card). */
+  type?: string;
+  matchShare?: MatchShareData;
 }
 
 export interface ChatMessage {
@@ -31,7 +46,7 @@ export interface ChatMessage {
   conversationId: string;
   senderId: string;
   senderAvatar: string;
-  type: 'text' | 'image' | 'video' | 'file' | 'audio' | 'system';
+  type: 'text' | 'image' | 'video' | 'file' | 'audio' | 'system' | 'match';
   text: string;
   attachment: MessageAttachment | null;
   replyToMessageId: string | null;
@@ -96,6 +111,14 @@ export interface GroupInfo {
   whoCanSendMessages: 'everyone' | 'admins' | 'selected';
   senderRoles: string[];
   whoCanManageMembership: 'owner' | 'admins';
+  // Advanced group fields (optional, from the group management system).
+  visibilityMode?: 'public' | 'private' | 'restricted' | 'invite_only' | 'approval' | null;
+  coverImageUrl?: string | null;
+  category?: string | null;
+  links?: { label: string; url: string }[] | null;
+  socials?: Record<string, string> | null;
+  status?: 'active' | 'inactive' | 'archived' | null;
+  maxMembers?: number | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -103,7 +126,7 @@ export interface GroupInfo {
 export interface GroupMember {
   conversationId: string;
   userId: string;
-  role: 'owner' | 'admin' | 'moderator' | 'member';
+  role: 'owner' | 'admin' | 'manager' | 'moderator' | 'member';
   user: ChatUser;
 }
 

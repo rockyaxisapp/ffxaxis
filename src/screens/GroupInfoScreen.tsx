@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -53,6 +54,7 @@ export default function GroupInfoScreen() {
   const [description, setDescription] = useState('');
   const [search, setSearch] = useState('');
   const [candidates, setCandidates] = useState<ChatUser[]>([]);
+  const [announcements, setAnnouncements] = useState<{ id: string; title: string; body: string; pinned: boolean; authorName: string; createdAt: string | null }[]>([]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -73,6 +75,13 @@ export default function GroupInfoScreen() {
     const run = async () => {
       await load();
       if (cancelled) return;
+      // Group announcements — visible to members (or public if the group allows).
+      import('../services/chatService')
+        .then((svc) => svc.fetchGroupAnnouncements(conversationId))
+        .then((res) => {
+          if (!cancelled) setAnnouncements(res.announcements ?? []);
+        })
+        .catch(() => undefined);
     };
     void run();
     return () => {
@@ -253,9 +262,38 @@ export default function GroupInfoScreen() {
           </View>
           <Text style={styles.groupName}>{group.name}</Text>
           <Text style={styles.groupSub}>
-            {group.visibility === 'public' ? 'Public group' : 'Private group'} · {details.members.length} members
+            {group.visibilityMode ? `${group.visibilityMode.replace(/_/g, ' ')} group` : group.visibility === 'public' ? 'Public group' : 'Private group'} · {details.members.length} members{group.maxMembers ? ` / ${group.maxMembers}` : ''}
           </Text>
+          {group.category ? (
+            <View style={styles.badge}>
+              <Ionicons name="pricetag-outline" size={12} color={colors.primaryBright} />
+              <Text style={styles.badgeText}>{group.category}</Text>
+            </View>
+          ) : null}
           {group.description ? <Text style={styles.description}>{group.description}</Text> : null}
+          {group.coverImageUrl ? (
+            <Image source={{ uri: group.coverImageUrl }} style={styles.cover} />
+          ) : null}
+          {group.links && group.links.length > 0 ? (
+            <View style={styles.linkList}>
+              {group.links.map((l) => (
+                <Pressable key={l.url} style={styles.linkRow} onPress={() => void Linking.openURL(l.url)}>
+                  <Ionicons name="link-outline" size={14} color={colors.primaryBright} />
+                  <Text style={styles.linkText} numberOfLines={1}>{l.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {group.socials && Object.keys(group.socials).length > 0 ? (
+            <View style={styles.linkList}>
+              {Object.entries(group.socials).filter(([, url]) => typeof url === 'string' && url.length > 0).map(([k, url]) => (
+                <Pressable key={k} style={styles.linkRow} onPress={() => void Linking.openURL(String(url))}>
+                  <Ionicons name="share-social-outline" size={14} color={colors.primaryBright} />
+                  <Text style={styles.linkText} numberOfLines={1}>{k}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           {group.isGloballyPinned ? (
             <View style={styles.badge}>
               <Ionicons name="pin" size={12} color={colors.warning} />
@@ -263,6 +301,22 @@ export default function GroupInfoScreen() {
             </View>
           ) : null}
         </View>
+
+        {announcements.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Announcements</Text>
+            {announcements.map((a) => (
+              <View key={a.id} style={styles.annCard}>
+                <View style={styles.annHead}>
+                  {a.pinned ? <Ionicons name="pin" size={12} color={colors.warning} /> : <Ionicons name="megaphone-outline" size={12} color={colors.primaryBright} />}
+                  <Text style={styles.annTitle} numberOfLines={1}>{a.title}</Text>
+                </View>
+                <Text style={styles.annBody}>{a.body}</Text>
+                <Text style={styles.annMeta}>— {a.authorName}{a.createdAt ? ` · ${new Date(a.createdAt).toLocaleString()}` : ''}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         {canEdit ? (
           <View style={styles.section}>
@@ -453,6 +507,15 @@ const styles = StyleSheet.create({
   groupName: { color: colors.text, fontSize: typography.title.fontSize, fontWeight: '800' },
   groupSub: { color: colors.textMuted, fontSize: typography.small.fontSize },
   description: { color: colors.text, fontSize: typography.small.fontSize, textAlign: 'center', lineHeight: 19 },
+  cover: { width: '100%', height: 130, borderRadius: 14, marginTop: 12 },
+  linkList: { width: '100%', marginTop: 10, gap: 6 },
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, backgroundColor: 'rgba(56,182,255,0.10)' },
+  linkText: { color: colors.primaryBright, fontWeight: '700', fontSize: 12.5, flex: 1 },
+  annCard: { borderRadius: 12, backgroundColor: 'rgba(56,182,255,0.08)', borderWidth: 1, borderColor: 'rgba(56,182,255,0.2)', padding: 10, marginBottom: 8 },
+  annHead: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  annTitle: { color: colors.white, fontWeight: '800', fontSize: 13, flex: 1 },
+  annBody: { color: colors.text, fontSize: 12.5, marginTop: 4, lineHeight: 18 },
+  annMeta: { color: colors.textMuted, fontSize: 10.5, marginTop: 6 },
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
