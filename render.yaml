@@ -4,8 +4,9 @@ services:
     name: ffx-axis-backend
     runtime: node
     plan: free
-    buildCommand: npm run build:backend
-    startCommand: npm run start:backend
+    rootDir: backend
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
