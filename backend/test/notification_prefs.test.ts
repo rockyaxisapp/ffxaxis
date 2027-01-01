@@ -83,7 +83,7 @@ test('Android chat and call pushes use Expo-compatible data payloads with action
     body: 'Hello',
     category: 'chatMessages',
     categoryId: 'chat_message',
-    channel: 'chats',
+    channel: 'chats_v2',
     imageUrl: 'https://example.test/avatar.png',
     data: { type: 'chat_message', conversationId: 'conversation', messageId: 'message' },
   });
@@ -91,7 +91,7 @@ test('Android chat and call pushes use Expo-compatible data payloads with action
   assert.equal(chat.data.categoryId, 'chat_message');
   assert.equal(chat.data.title, 'Sender');
   assert.equal(chat.data.message, 'Hello');
-  assert.equal(chat.data.channelId, 'chats');
+  assert.equal(chat.data.channelId, 'chats_v2');
   assert.equal(chat.data.imageUrl, 'https://example.test/avatar.png');
 
   const call = buildPushMessage(['call-token'], {
@@ -99,7 +99,7 @@ test('Android chat and call pushes use Expo-compatible data payloads with action
     body: 'Incoming video call',
     category: 'calls',
     categoryId: 'incoming_call',
-    channel: 'calls',
+    channel: 'calls_v2',
     data: { type: 'incoming_call', callId: 'call' },
   });
   assert.equal(call.notification, undefined);

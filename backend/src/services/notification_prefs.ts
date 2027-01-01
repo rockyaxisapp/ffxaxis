@@ -124,7 +124,7 @@ export function buildPushMessage(
     body: string;
     category: NotificationCategory;
     data?: Record<string, string>;
-    channel?: 'community' | 'matches' | 'chats' | 'calls';
+    channel?: 'community' | 'matches' | 'chats' | 'calls' | 'chats_v2' | 'calls_v2';
     categoryId?: string;
     imageUrl?: string;
   },
@@ -273,7 +273,7 @@ export async function sendPushToUser(
     category: NotificationCategory;
     customKey?: string;
     data?: Record<string, string>;
-    channel?: 'community' | 'matches' | 'chats' | 'calls';
+    channel?: 'community' | 'matches' | 'chats' | 'calls' | 'chats_v2' | 'calls_v2';
     /** Expo notification category id (e.g. 'incoming_call' for Accept/Decline actions). */
     categoryId?: string;
     imageUrl?: string;

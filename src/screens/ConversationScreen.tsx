@@ -790,10 +790,11 @@ export default function ConversationScreen() {
     const bubbleShape = [
       styles.bubble,
       mine ? styles.bubbleMine : styles.bubbleOther,
-      !isFirstInGroup && (mine ? styles.bubbleMineMid : styles.bubbleOtherMid),
-      !isLastInGroup && (mine ? styles.bubbleMineMid : styles.bubbleOtherMid),
-      isFirstInGroup && (mine ? styles.bubbleMineFirst : styles.bubbleOtherFirst),
-      isLastInGroup && (mine ? styles.bubbleMineLast : styles.bubbleOtherLast),
+      isFirstInGroup && isLastInGroup
+        ? mine ? styles.bubbleMineSolo : styles.bubbleOtherSolo
+        : !isLastInGroup
+          ? mine ? styles.bubbleMineMid : styles.bubbleOtherMid
+          : mine ? styles.bubbleMineLast : styles.bubbleOtherLast,
     ];
 
     return (
@@ -1403,27 +1404,26 @@ const styles = StyleSheet.create({
   messageRowMine: { flexDirection: 'row-reverse' },
   bubble: {
     maxWidth: '100%',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: 20,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 22,
   },
   bubbleOther: {
-    backgroundColor: 'rgba(19, 25, 39, 0.9)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 182, 255, 0.14)',
+    backgroundColor: 'rgba(24, 29, 42, 0.96)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(150, 170, 205, 0.16)',
   },
   bubbleMine: {
-    backgroundColor: 'rgba(30, 144, 255, 0.94)',
-    borderWidth: 1,
-    borderColor: 'rgba(120, 200, 255, 0.35)',
+    backgroundColor: '#1689F8',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(165, 218, 255, 0.45)',
   },
-  // Tighten corners on consecutive bubbles from the same sender.
-  bubbleOtherMid: { borderBottomLeftRadius: 6 },
-  bubbleMineMid: { borderBottomRightRadius: 6 },
-  bubbleOtherFirst: { borderTopLeftRadius: 20, borderBottomLeftRadius: 6 },
-  bubbleMineFirst: { borderTopRightRadius: 20, borderBottomRightRadius: 6 },
-  bubbleOtherLast: { borderBottomLeftRadius: 6, borderTopLeftRadius: 6 },
-  bubbleMineLast: { borderBottomRightRadius: 6, borderTopRightRadius: 6 },
+  bubbleOtherSolo: { borderBottomLeftRadius: 22 },
+  bubbleMineSolo: { borderBottomRightRadius: 22 },
+  bubbleOtherMid: { borderBottomLeftRadius: 16 },
+  bubbleMineMid: { borderBottomRightRadius: 16 },
+  bubbleOtherLast: { borderBottomLeftRadius: 8 },
+  bubbleMineLast: { borderBottomRightRadius: 8 },
   replyQuote: {
     borderLeftWidth: 3,
     borderLeftColor: colors.primaryBright,

@@ -43,7 +43,7 @@ export async function pushChatMessageNotification(input: {
           title,
           body,
           category: 'chatMessages',
-          channel: 'chats',
+          channel: 'chats_v2',
           categoryId: 'chat_message',
           imageUrl: input.senderAvatar,
           data: {
@@ -87,7 +87,7 @@ export async function pushCallNotification(input: {
             title,
             body,
             category: input.kind === 'missed' ? 'missedCalls' : 'calls',
-            channel: 'calls',
+            channel: input.kind === 'ringing' ? 'calls_v2' : 'calls',
             categoryId: input.kind === 'missed' ? undefined : 'incoming_call',
             imageUrl: input.callerAvatar,
             data: {

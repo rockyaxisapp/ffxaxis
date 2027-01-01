@@ -19,12 +19,21 @@ let configurationPromise: Promise<void> | null = null;
 export function configureNotificationHandler(): Promise<void> {
   if (!configurationPromise) {
     Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: true,
-        shouldSetBadge: false,
-      }),
+      handleNotification: async (notification) => {
+        const type = notification.request.content.data?.type;
+        const priority = type === 'incoming_call'
+          ? Notifications.AndroidNotificationPriority.MAX
+          : type === 'chat_message'
+            ? Notifications.AndroidNotificationPriority.HIGH
+            : Notifications.AndroidNotificationPriority.DEFAULT;
+        return {
+          shouldShowBanner: true,
+          shouldShowList: true,
+          shouldPlaySound: true,
+          shouldSetBadge: false,
+          priority,
+        };
+      },
     });
 
     configurationPromise = (async () => {
@@ -82,15 +91,19 @@ export function registerForPushNotifications(): Promise<string | null> {
           vibrationPattern: [0, 220, 180, 220],
           lightColor: '#38B6FF',
         });
-        await Notifications.setNotificationChannelAsync('chats', {
+        await Notifications.setNotificationChannelAsync('chats_v2', {
           name: 'Chat messages',
-          importance: 4,
+          description: 'Incoming direct and group messages with quick actions.',
+          importance: 6,
+          sound: 'default',
           vibrationPattern: [0, 180, 120, 180],
           lightColor: '#38B6FF',
         });
-        await Notifications.setNotificationChannelAsync('calls', {
-          name: 'Calls',
-          importance: 4,
+        await Notifications.setNotificationChannelAsync('calls_v2', {
+          name: 'Incoming calls',
+          description: 'Incoming call alerts with Accept and Decline actions.',
+          importance: 6,
+          sound: 'default',
           vibrationPattern: [0, 400, 200, 400],
           lightColor: '#2FE08C',
         });
