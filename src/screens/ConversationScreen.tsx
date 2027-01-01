@@ -88,6 +88,26 @@ function formatDuration(ms: number | undefined): string {
 
 const IMAGE_MAX_WIDTH = 220;
 const IMAGE_MIN_WIDTH = 120;
+const CONVERSATION_CACHE_TTL_MS = 20_000;
+const MAX_CACHED_CONVERSATIONS = 24;
+
+interface CachedConversationMessages {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+  fetchedAt: number;
+}
+
+const conversationMessageCache = new Map<string, CachedConversationMessages>();
+
+function cacheConversationMessages(key: string, entry: CachedConversationMessages): void {
+  conversationMessageCache.delete(key);
+  conversationMessageCache.set(key, entry);
+  while (conversationMessageCache.size > MAX_CACHED_CONVERSATIONS) {
+    const oldestKey = conversationMessageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    conversationMessageCache.delete(oldestKey);
+  }
+}
 
 /** Responsive image sizing: scales to the attachment's aspect ratio within sensible bounds. */
 function responsiveImageStyle(width?: number, height?: number): { width: number; height: number } {
@@ -111,14 +131,17 @@ export default function ConversationScreen() {
   const { conversationId, title } = route.params;
   const { profile } = useAuth();
   const myUid = profile?.uid ?? '';
+  const messageCacheKey = JSON.stringify([myUid, conversationId]);
+  const initialMessageCache = conversationMessageCache.get(messageCacheKey);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(initialMessageCache?.messages ?? []);
   const messagesRef = useRef<ChatMessage[]>([]);
+  const loadInProgressRef = useRef(false);
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [cursor, setCursor] = useState<string | null>(initialMessageCache?.nextCursor ?? null);
+  const [loading, setLoading] = useState(!initialMessageCache);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -147,11 +170,33 @@ export default function ConversationScreen() {
   const recTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async () => {
+    if (loadInProgressRef.current) return;
+    loadInProgressRef.current = true;
     setError(null);
     try {
+      const cached = conversationMessageCache.get(messageCacheKey);
+      if (cached) {
+        setMessages(cached.messages);
+        setCursor(cached.nextCursor);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+      if (cached && Date.now() - cached.fetchedAt < CONVERSATION_CACHE_TTL_MS) {
+        chatRealtime.subscribe([conversationId]);
+        chatRealtime.markRead(conversationId);
+        await markChatRead(conversationId).catch(() => undefined);
+        return;
+      }
+
       const page = await fetchMessages(conversationId, { limit: 30 });
       setMessages(page.messages);
       setCursor(page.nextCursor);
+      cacheConversationMessages(messageCacheKey, {
+        messages: page.messages,
+        nextCursor: page.nextCursor,
+        fetchedAt: Date.now(),
+      });
       await markChatRead(conversationId).catch(() => undefined);
       chatRealtime.subscribe([conversationId]);
       chatRealtime.markRead(conversationId);
@@ -159,11 +204,25 @@ export default function ConversationScreen() {
       setError(err instanceof Error ? err.message : 'Could not load messages.');
     } finally {
       setLoading(false);
+      loadInProgressRef.current = false;
     }
-  }, [conversationId]);
+  }, [conversationId, messageCacheKey]);
 
   useEffect(() => {
-    void load();
+    const cached = conversationMessageCache.get(messageCacheKey);
+    if (!messages.length && !cached) return;
+    const savedMessages = messages.filter((message) =>
+      !message.id.startsWith('local-') && !message.pending && !message.failed,
+    );
+    cacheConversationMessages(messageCacheKey, {
+      messages: savedMessages,
+      nextCursor: cursor,
+      fetchedAt: cached?.fetchedAt ?? 0,
+    });
+  }, [conversationId, cursor, messageCacheKey, messages]);
+
+  useEffect(() => {
+    void Promise.resolve().then(load);
     // No cancelled flag — load() is idempotent and the subscription
     // is managed separately in the realtime listener below.
   }, [load]);
@@ -355,7 +414,7 @@ export default function ConversationScreen() {
     setText('');
     setReplyTo(null);
     chatRealtime.setTyping(conversationId, false);
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+    setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 60);
     try {
       const sent = await sendChatMessage(conversationId, {
         text: body,
@@ -366,7 +425,7 @@ export default function ConversationScreen() {
         const withoutTemp = prev.filter((m) => m.id !== tempId && m.id !== sent.id);
         return [...withoutTemp, sent];
       });
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+      setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 60);
     } catch (err) {
       // Mark the optimistic message as failed (user can retry by tapping).
       setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, pending: false, failed: true } : m)));
@@ -376,7 +435,7 @@ export default function ConversationScreen() {
 
   const appendMessage = (message: ChatMessage) => {
     setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+    setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
   };
 
   /** Retries a failed optimistic message (tap the warning icon). */
@@ -393,7 +452,7 @@ export default function ConversationScreen() {
         const withoutTemp = prev.filter((m) => m.id !== tempId && m.id !== sent.id);
         return [...withoutTemp, sent];
       });
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+      setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 60);
     } catch (err) {
       setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, pending: false, failed: true } : m)));
       showDialog('Message not sent', err instanceof Error ? err.message : 'Try again');

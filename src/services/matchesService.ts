@@ -41,14 +41,14 @@ export interface MatchListParams {
 }
 
 /** Filtered public match search (real backend filtering, sorting, pagination). */
-export async function fetchMatches(params: MatchListParams = {}): Promise<MatchPage> {
+export async function fetchMatches(params: MatchListParams = {}, forceRefresh = false): Promise<MatchPage> {
   const query = new URLSearchParams();
   (Object.keys(params) as (keyof MatchListParams)[]).forEach((key) => {
     const value = params[key];
     if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
   });
   const qs = query.toString();
-  return apiRequest<MatchPage>(`/api/matches/search${qs ? `?${qs}` : ''}`);
+  return apiRequest<MatchPage>(`/api/matches/search${qs ? `?${qs}` : ''}`, { forceRefresh });
 }
 
 export async function fetchCompetitionTypes(): Promise<CompetitionTypeInfo[]> {
@@ -63,17 +63,17 @@ export async function fetchMyMatches(params: {
   categoryId?: string;
   status?: string;
   q?: string;
-} = {}): Promise<{ entries: MyMatchEntry[]; total: number }> {
+} = {}, forceRefresh = false): Promise<{ entries: MyMatchEntry[]; total: number }> {
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
   });
   const qs = query.toString();
-  return apiRequest<{ entries: MyMatchEntry[]; total: number }>(`/api/matches/my${qs ? `?${qs}` : ''}`);
+  return apiRequest<{ entries: MyMatchEntry[]; total: number }>(`/api/matches/my${qs ? `?${qs}` : ''}`, { forceRefresh });
 }
 
-export async function fetchSavedMatchIds(): Promise<string[]> {
-  const data = await apiRequest<{ matchIds: string[] }>('/api/matches/saved/ids');
+export async function fetchSavedMatchIds(forceRefresh = false): Promise<string[]> {
+  const data = await apiRequest<{ matchIds: string[] }>('/api/matches/saved/ids', { forceRefresh });
   return data.matchIds;
 }
 
@@ -86,9 +86,10 @@ export async function acceptMatchInvite(token: string): Promise<unknown> {
   return apiRequest('/api/matches/invites/accept', { method: 'POST', body: { token } });
 }
 
-export async function fetchMatchDetail(id: string): Promise<MatchDetailPayload> {
+export async function fetchMatchDetail(id: string, forceRefresh = false): Promise<MatchDetailPayload> {
   const data = await apiRequest<MatchDetailPayload & { reported: boolean; eligibility: MatchEligibilityView }>(
     `/api/matches/${encodeURIComponent(id)}`,
+    { forceRefresh },
   );
   return data;
 }
@@ -114,8 +115,8 @@ export async function fetchMyMatchCredentials(id: string): Promise<MatchCredenti
   return apiRequest<MatchCredentialsStatus>(`/api/matches/${encodeURIComponent(id)}/credentials`);
 }
 
-export async function fetchMatchResult(id: string): Promise<MatchResultView> {
-  const data = await apiRequest<{ result: MatchResultView }>(`/api/matches/${encodeURIComponent(id)}/result`);
+export async function fetchMatchResult(id: string, forceRefresh = false): Promise<MatchResultView> {
+  const data = await apiRequest<{ result: MatchResultView }>(`/api/matches/${encodeURIComponent(id)}/result`, { forceRefresh });
   return data.result;
 }
 

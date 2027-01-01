@@ -35,7 +35,7 @@ export default function TeamInvitationsScreen() {
     else setLoading(true);
     setError(null);
     try {
-      setInvitations(await fetchMyInvitations());
+      setInvitations(await fetchMyInvitations(isRefresh));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load invitations.');
     } finally {

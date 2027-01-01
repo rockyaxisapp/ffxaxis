@@ -415,7 +415,7 @@ export default function FindTeammatesScreen() {
     else setLoading(true);
     setError(null);
     try {
-      const page = await fetchTeammateRequests(searchValue);
+      const page = await fetchTeammateRequests(searchValue, undefined, isRefresh);
       if (requestId !== feedRequestRef.current) return;
       setRequests(page.requests);
       setNextCursor(page.nextCursor);
@@ -440,7 +440,7 @@ export default function FindTeammatesScreen() {
     else setMyLoading(true);
     setError(null);
     try {
-      const page = await fetchMyTeammateRequests();
+      const page = await fetchMyTeammateRequests(undefined, isRefresh);
       if (requestId !== myRequestRef.current) return;
       setMyRequests(page.requests);
       setMyNextCursor(page.nextCursor);

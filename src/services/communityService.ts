@@ -27,13 +27,13 @@ export async function fetchAnnouncements(params: {
   search?: string;
   cursor?: string;
   limit?: number;
-} = {}): Promise<AnnouncementPage> {
+} = {}, forceRefresh = false): Promise<AnnouncementPage> {
   const query = new URLSearchParams();
   if (params.category) query.set('category', params.category);
   if (params.search) query.set('search', params.search);
   if (params.cursor) query.set('cursor', params.cursor);
   query.set('limit', String(params.limit ?? 20));
-  return apiRequest<AnnouncementPage>(`/api/community/announcements?${query.toString()}`);
+  return apiRequest<AnnouncementPage>(`/api/community/announcements?${query.toString()}`, { forceRefresh });
 }
 
 export interface AnnouncementDetail {

@@ -41,7 +41,10 @@ export default function MatchResultScreen() {
       else setLoading(true);
       setError(null);
       try {
-        const [r, d] = await Promise.all([fetchMatchResult(matchId), fetchMatchDetail(matchId).catch(() => null)]);
+        const [r, d] = await Promise.all([
+          fetchMatchResult(matchId, isRefresh),
+          fetchMatchDetail(matchId, isRefresh).catch(() => null),
+        ]);
         setResult(r);
         setMatch(d?.match ?? null);
       } catch (err) {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -83,18 +83,17 @@ export default function ChatsScreen() {
     search,
     setSearch,
     refresh,
+    refreshIfStale,
     markRead,
     settings,
   } = useChats();
 
-  const [seenOnFocus, setSeenOnFocus] = useState(false);
-
-  // Refresh the list whenever the tab regains focus (e.g. back from a chat).
+  // Keep the list and realtime updates while a conversation is pushed; revalidate
+  // only when the cached list has become old.
   useFocusEffect(
     useCallback(() => {
-      if (seenOnFocus) refresh();
-      setSeenOnFocus(true);
-    }, [refresh, seenOnFocus]),
+      refreshIfStale();
+    }, [refreshIfStale]),
   );
 
   const rows = useMemo<Row[]>(() => {

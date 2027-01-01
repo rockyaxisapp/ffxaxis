@@ -96,6 +96,7 @@ export async function joinCall(
   let screenSharing = false;
   let cameraEnabled = options.kind === 'video' || options.startCameraOn;
   let cameraBeforeShare = false;
+  let cameraFacingMode: 'user' | 'environment' = 'user';
 
   const getVideoTracks = (): CallVideoTrack[] => {
     const participants = [
@@ -205,30 +206,42 @@ export async function joinCall(
     },
     async setCameraEnabled(enabled) {
       await localParticipant.setCameraEnabled(enabled);
+      if (enabled && !cameraEnabled) {
+        const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
+        if (cameraTrack) await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
+      }
       cameraEnabled = enabled;
       if (screenSharing) cameraBeforeShare = enabled;
       publishVideoTracks();
     },
     async setSpeakerEnabled(enabled) {
+      if (Platform.OS === 'ios') {
+        await livekitRn.AudioSession.selectAudioOutput(enabled ? 'force_speaker' : 'default');
+        return;
+      }
+      if (enabled) {
+        await livekitRn.AudioSession.selectAudioOutput('speaker');
+        return;
+      }
       const outputs = await livekitRn.AudioSession.getAudioOutputs();
-      const candidates = enabled
-        ? ['speaker']
-        : ['bluetooth', 'headset', 'earpiece'];
+      const candidates = ['bluetooth', 'headset', 'earpiece'];
       const preferred = candidates
         .map((candidate) => outputs.find((id) => id.toLowerCase().includes(candidate)))
         .find((id): id is string => Boolean(id));
       if (!preferred) {
-        throw new Error(enabled ? 'The speaker output is unavailable.' : 'No earpiece, headset, or Bluetooth output is available.');
+        throw new Error('No earpiece, headset, or Bluetooth output is available.');
       }
       await livekitRn.AudioSession.selectAudioOutput(preferred);
     },
     async switchCamera() {
-      const track = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track;
-      const mediaTrack = track?.mediaStreamTrack;
-      if (!mediaTrack || !('_switchCamera' in mediaTrack) || typeof mediaTrack._switchCamera !== 'function') {
+      const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
+      if (!cameraTrack) {
         throw new Error('Camera switching is not supported on this device.');
       }
-      mediaTrack._switchCamera();
+      const nextFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
+      await cameraTrack.restartTrack({ facingMode: nextFacingMode });
+      cameraFacingMode = nextFacingMode;
+      publishVideoTracks();
     },
     async startScreenShare() {
       // LiveKit RN exposes the Android MediaProjection screen-capture flow through
@@ -254,8 +267,11 @@ export async function joinCall(
       // stopping, restore the camera if it was on before sharing so the call
       // continues with video instead of leaving the camera broken.
       if (cameraBeforeShare) {
-        await localParticipant.setCameraEnabled(true);
+        await localParticipant.setCameraEnabled(true, { facingMode: cameraFacingMode });
+        const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
+        if (cameraTrack) await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
         cameraEnabled = true;
+        publishVideoTracks();
       }
       cameraBeforeShare = false;
     },

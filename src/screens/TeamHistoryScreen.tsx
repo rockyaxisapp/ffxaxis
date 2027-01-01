@@ -29,7 +29,7 @@ export default function TeamHistoryScreen() {
     else setLoading(true);
     setError(null);
     try {
-      setHistory(await fetchMyTeamHistory());
+      setHistory(await fetchMyTeamHistory(isRefresh));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load qualification history.');
     } finally {

@@ -69,7 +69,7 @@ export default function InvitePlayerScreen() {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     try {
-      const list = await fetchTeamInvitations();
+      const list = await fetchTeamInvitations(isRefresh);
       setInvitations(list);
     } catch (err) {
       showDialog('Could not load invitations', err instanceof Error ? err.message : 'Please try again.');

@@ -116,9 +116,13 @@ export default function PostsFeedScreen() {
 
   const feedRequestRef = useRef(0);
   const loadingMoreRef = useRef(false);
+  const lastLoadedFeedRef = useRef<{ key: string; at: number } | null>(null);
 
   const loadFeed = useCallback(
     async (refresh = false) => {
+      const key = `${scope}|${category ?? ''}|${debouncedSearch}`;
+      const lastLoaded = lastLoadedFeedRef.current;
+      if (!refresh && lastLoaded?.key === key && Date.now() - lastLoaded.at < 30_000) return;
       const requestId = ++feedRequestRef.current;
       loadingMoreRef.current = false;
       setLoadingMore(false);
@@ -131,12 +135,13 @@ export default function PostsFeedScreen() {
           category: category ?? undefined,
           q: debouncedSearch || undefined,
           limit: FEED_PAGE_SIZE,
-        });
+        }, undefined, refresh);
         if (requestId !== feedRequestRef.current) return;
         setPosts(pageData.items);
         setNextCursor(pageData.nextCursor);
         setTotal(pageData.total);
         setHasMore(pageData.hasMore || Boolean(pageData.nextCursor));
+        lastLoadedFeedRef.current = { key, at: Date.now() };
       } catch (error) {
         if (requestId !== feedRequestRef.current) return;
         setFeedError(error instanceof Error ? error.message : 'Could not load the feed.');

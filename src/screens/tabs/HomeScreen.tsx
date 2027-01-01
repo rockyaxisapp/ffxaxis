@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -99,21 +99,26 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [hasUnreadNotifs, setHasUnreadNotifs] = useState(false);
+  const lastLoadedAtRef = useRef(0);
+  const loadInProgressRef = useRef(false);
 
   const load = useCallback(async (isRefresh = false) => {
+    if (loadInProgressRef.current) return;
+    if (!isRefresh && Date.now() - lastLoadedAtRef.current < 30_000) return;
+    loadInProgressRef.current = true;
     if (isRefresh) setRefreshing(true);
     try {
       const [homeFeed, teamRes, compPage] = await Promise.all([
-        apiRequest<HomeFeed>('/api/home').catch(() => null),
-        fetchMyTeam().catch(() => ({ team: null, invitationsPending: 0 })),
-        fetchMatches({ status: 'active', classification: 'competitive', limit: 10 }).catch(() => ({ matches: [], nextCursor: null })),
+        apiRequest<HomeFeed>('/api/home', { forceRefresh: isRefresh }).catch(() => null),
+        fetchMyTeam(isRefresh).catch(() => ({ team: null, invitationsPending: 0 })),
+        fetchMatches({ status: 'active', classification: 'competitive', limit: 10 }, isRefresh).catch(() => ({ matches: [], nextCursor: null })),
       ]);
       const team = teamRes.team;
       const esportsPage = await fetchMatches({
         status: 'active',
         classification: 'esports',
         limit: 20,
-      }).catch(() => ({ matches: [], nextCursor: null }));
+      }, isRefresh).catch(() => ({ matches: [], nextCursor: null }));
       setFeed(homeFeed);
       setMyTeam(team);
       // The backend already enforces team-rank eligibility on the eSports feed; keep a local guard too.
@@ -122,11 +127,12 @@ export default function HomeScreen() {
         : esportsPage.matches;
       setEsportsMatches(eligibleEsports.slice(0, 4));
       setCompetitiveMatches(compPage.matches.slice(0, 4));
+      lastLoadedAtRef.current = Date.now();
 
       // Notification bell indicator: any preference turned off or master off shows a dot? We use
       // the presence of preference state only as a subtle setup hint — unread chat notifications
       // are tracked separately; here we keep the bell clean unless prefs are disabled.
-      fetchNotificationPrefs()
+      fetchNotificationPrefs(isRefresh)
         .then((p) => {
           const allOn = p.master && p.esportsMatches && p.chatMessages;
           setHasUnreadNotifs(!allOn);
@@ -135,6 +141,7 @@ export default function HomeScreen() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      loadInProgressRef.current = false;
     }
   }, []);
 

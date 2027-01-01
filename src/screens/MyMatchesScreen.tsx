@@ -84,7 +84,7 @@ export default function MyMatchesScreen() {
         const key = `mymatches:${nextTab}:${query.trim()}`;
         const result = await cachedGet(
           key,
-          () => fetchMyMatches({ tab: nextTab, q: query.trim() || undefined }),
+          () => fetchMyMatches({ tab: nextTab, q: query.trim() || undefined }, isRefresh),
           { ttlMs: 30_000, force: isRefresh },
         );
         const data = result.data;
@@ -108,16 +108,10 @@ export default function MyMatchesScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void load(tab, true, q);
+      void load(tab, false, q);
       return undefined;
     }, [load, tab, q]),
   );
-
-  useEffect(() => {
-    void load(tab, false, q);
-    // Only re-run when the tab changes (search uses the TextInput submit/focus).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
 
   useEffect(() => {
     const unsubscribe = chatRealtime.addListener((event: unknown) => {

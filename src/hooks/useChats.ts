@@ -22,6 +22,7 @@ export interface UseChatsResult {
   setSearch: (value: string) => void;
   refresh: () => void;
   markRead: (conversationId: string) => void;
+  refreshIfStale: () => void;
   /** Incoming call event (for the global ringing banner). */
   incomingCall: CallSession | null;
   clearIncomingCall: () => void;
@@ -47,13 +48,18 @@ export function useChats(): UseChatsResult {
   const [search, setSearch] = useState('');
   const [incomingCall, setIncomingCall] = useState<CallSession | null>(null);
   const conversationIdsRef = useRef<string[]>([]);
+  const loadInProgressRef = useRef(false);
+  const lastLoadedAtRef = useRef(0);
 
   const load = useCallback(async (isRefresh = false) => {
+    if (loadInProgressRef.current) return;
+    loadInProgressRef.current = true;
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
     try {
-      const data = await fetchConversations();
+      const data = await fetchConversations(isRefresh);
+      lastLoadedAtRef.current = Date.now();
       setConversations(data.conversations);
       setPresence(data.presence);
       setSettings(data.settings);
@@ -67,6 +73,7 @@ export function useChats(): UseChatsResult {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      loadInProgressRef.current = false;
     }
   }, []);
 
@@ -143,6 +150,12 @@ export function useChats(): UseChatsResult {
     void load(true);
   }, [load]);
 
+  const refreshIfStale = useCallback(() => {
+    if (Date.now() - lastLoadedAtRef.current >= 30_000) {
+      void load(lastLoadedAtRef.current > 0);
+    }
+  }, [load]);
+
   const markRead = useCallback((conversationId: string) => {
     setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)));
     chatRealtime.markRead(conversationId);
@@ -175,6 +188,7 @@ export function useChats(): UseChatsResult {
     search,
     setSearch,
     refresh,
+    refreshIfStale,
     markRead,
     incomingCall,
     clearIncomingCall: () => setIncomingCall(null),

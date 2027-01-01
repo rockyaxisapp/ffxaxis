@@ -61,8 +61,8 @@ export default function EsportsTeamsScreen() {
     [categories, activeCategoryId],
   );
 
-  const loadCategories = useCallback(async () => {
-    const list = await fetchTeamCategories();
+  const loadCategories = useCallback(async (forceRefresh = false) => {
+    const list = await fetchTeamCategories(forceRefresh);
     setCategories(list);
     setActiveCategoryId((current) => {
       if (current && list.some((c) => c.id === current)) return current;
@@ -76,7 +76,7 @@ export default function EsportsTeamsScreen() {
     else setLoadingTeams(true);
     setError(null);
     try {
-      const page = await fetchTeamsInCategory(categoryId);
+      const page = await fetchTeamsInCategory(categoryId, undefined, undefined, isRefresh);
       setTeams(page.teams);
       setNextCursor(page.nextCursor);
     } catch (err) {
@@ -89,9 +89,9 @@ export default function EsportsTeamsScreen() {
     }
   }, []);
 
-  const loadMyTeam = useCallback(async () => {
+  const loadMyTeam = useCallback(async (forceRefresh = false) => {
     try {
-      const result = await fetchMyTeam();
+      const result = await fetchMyTeam(forceRefresh);
       setMyTeam(result.team);
       setInvitationsPending(result.invitationsPending);
     } catch {
@@ -130,8 +130,8 @@ export default function EsportsTeamsScreen() {
   }, [activeCategoryId, loadTeams]);
 
   const refresh = useCallback(() => {
-    void loadMyTeam();
-    void loadCategories().catch(() => undefined);
+    void loadMyTeam(true);
+    void loadCategories(true).catch(() => undefined);
     if (activeCategoryId) void loadTeams(activeCategoryId, true);
   }, [activeCategoryId, loadCategories, loadMyTeam, loadTeams]);
 

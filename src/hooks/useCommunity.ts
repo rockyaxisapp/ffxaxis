@@ -59,7 +59,7 @@ export function useCommunity(): UseCommunityResult {
           category: category ?? undefined,
           search: search.trim() || undefined,
           limit: 20,
-        });
+        }, mode === 'refresh');
         setAnnouncements(page.announcements);
         setCategories(page.categories);
         setSettings(page.settings);

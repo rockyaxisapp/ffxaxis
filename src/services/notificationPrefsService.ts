@@ -48,8 +48,8 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   custom: {},
 };
 
-export async function fetchNotificationPrefs(): Promise<NotificationPrefs> {
-  const data = await apiRequest<{ preferences: NotificationPrefs }>('/api/me/notification-prefs');
+export async function fetchNotificationPrefs(forceRefresh = false): Promise<NotificationPrefs> {
+  const data = await apiRequest<{ preferences: NotificationPrefs }>('/api/me/notification-prefs', { forceRefresh });
   return { ...DEFAULT_NOTIFICATION_PREFS, ...data.preferences, custom: data.preferences.custom ?? {} };
 }
 

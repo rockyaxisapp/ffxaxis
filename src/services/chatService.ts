@@ -23,8 +23,8 @@ export interface ConversationsResponse {
   settings: ChatSettings;
 }
 
-export async function fetchConversations(): Promise<ConversationsResponse> {
-  return apiRequest<ConversationsResponse>('/api/chats/conversations');
+export async function fetchConversations(forceRefresh = false): Promise<ConversationsResponse> {
+  return apiRequest<ConversationsResponse>('/api/chats/conversations', { forceRefresh });
 }
 
 export async function createPrivateConversation(userId: string): Promise<{ conversationId: string; created: boolean }> {

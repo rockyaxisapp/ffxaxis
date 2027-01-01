@@ -1,6 +1,14 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
+import {
+  CACHE_TTL_MS,
+  cachedGet,
+  clearAllFrontendCache,
+  invalidateCacheKey,
+  invalidateCachePrefix,
+  setCacheAccount,
+} from './dataCache';
 import type { UserProfile } from '../types/user';
 
 interface ApiSuccess<T> {
@@ -44,6 +52,23 @@ const SESSION_STORAGE_KEY = 'ffx.session.v1';
 
 let session: StoredSession | null = null;
 let restorePromise: Promise<void> | null = null;
+
+function shouldCacheApiGet(path: string): boolean {
+  const route = path.split('?')[0] ?? path;
+  return !/\/(?:calls|messages|presence|location|nearby|receipts|active-call|credentials|availability|eligibility)(?:\/|$)/i.test(route);
+}
+
+async function invalidateApiCache(path: string): Promise<void> {
+  const route = path.split('?')[0] ?? path;
+  const segments = route.split('/').filter(Boolean);
+  if (segments.length < 2) return;
+  const featurePath = `/${segments.slice(0, 2).join('/')}`;
+  await Promise.all([
+    invalidateCacheKey(`api:${featurePath}`),
+    invalidateCachePrefix(`api:${featurePath}/`),
+    invalidateCacheKey('api:/api/home'),
+  ]);
+}
 
 export function getApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
@@ -150,6 +175,7 @@ export function restoreBackendSession(): Promise<void> {
           parsed.user
         ) {
           session = parsed as StoredSession;
+          setCacheAccount(session.user.uid);
         } else {
           await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY).catch(() => undefined);
         }
@@ -187,7 +213,6 @@ export async function setBackendSession(issued: BackendSession): Promise<void> {
     user: issued.user,
   });
   // Scope the frontend data cache to the signed-in account.
-  const { setCacheAccount } = await import('./dataCache');
   setCacheAccount(issued.user.uid);
 }
 
@@ -195,7 +220,6 @@ export async function setBackendSession(issued: BackendSession): Promise<void> {
 export async function clearBackendSession(): Promise<void> {
   await persistSession(null);
   // Account switching / logout must not expose the previous account's cache.
-  const { setCacheAccount, clearAllFrontendCache } = await import('./dataCache');
   setCacheAccount(null);
   await clearAllFrontendCache().catch(() => undefined);
 }
@@ -216,6 +240,8 @@ export async function apiRequest<T>(
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     body?: unknown;
     authenticated?: boolean;
+    cache?: boolean;
+    forceRefresh?: boolean;
   } = {},
 ): Promise<T> {
   const authenticated = options.authenticated !== false;
@@ -232,11 +258,33 @@ export async function apiRequest<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetchResponse(url, {
-    method,
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  const fetchData = async () => {
+    const response = await fetchResponse(url, {
+      method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+    return readApiData<T>(response);
+  };
 
-  return readApiData<T>(response);
+  if (method === 'GET' && options.cache !== false && shouldCacheApiGet(path)) {
+    const key = `api:${path.startsWith('/') ? path : `/${path}`}`;
+    const cacheOptions = {
+      ttlMs: CACHE_TTL_MS.api,
+      persist: false,
+    };
+    const result = await cachedGet(key, fetchData, {
+      ...cacheOptions,
+      force: options.forceRefresh,
+    });
+    if (result.stale) {
+      const fresh = await cachedGet(key, fetchData, { ...cacheOptions, force: true });
+      return fresh.data;
+    }
+    return result.data;
+  }
+
+  const data = await fetchData();
+  if (method !== 'GET') await invalidateApiCache(path);
+  return data;
 }

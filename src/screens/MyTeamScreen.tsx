@@ -79,7 +79,7 @@ export default function MyTeamScreen() {
     else setLoading(true);
     setError(null);
     try {
-      const result = await fetchMyTeam();
+      const result = await fetchMyTeam(isRefresh);
       setTeam(result.team);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load your team.');

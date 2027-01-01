@@ -41,7 +41,7 @@ export default function CustomHudScreen() {
     else setLoading(true);
     setError(null);
     try {
-      setEntries(await fetchCustomHuds());
+      setEntries(await fetchCustomHuds(refresh));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load custom HUD codes.');
     } finally {

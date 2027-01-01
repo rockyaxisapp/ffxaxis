@@ -231,9 +231,9 @@ export function MatchBrowser({
         const cacheKey = `matchlist:${classification}:${status}:${JSON.stringify(params)}`;
         const [pageResult, joined] = await Promise.all([
           // Cache match lists briefly so navigating back to the browser doesn't refetch.
-          cachedGet(cacheKey, () => fetchMatches(params), { ttlMs: 30_000, force: isRefresh }),
+          cachedGet(cacheKey, () => fetchMatches(params, isRefresh), { ttlMs: 30_000, force: isRefresh }),
           // Joined matches → the Join button shows "Joined" (active registrations).
-          fetchMyMatches({ tab: 'all' })
+          fetchMyMatches({ tab: 'all' }, isRefresh)
             .then((res) => new Set(res.entries.filter((e) => e.registration && !['cancelled', 'rejected', 'disqualified'].includes(e.registration.status)).map((e) => e.match.id)))
             .catch(() => new Set<string>()),
         ]);
@@ -257,15 +257,15 @@ export function MatchBrowser({
     [buildParams],
   );
 
-  const loadSaved = useCallback(async () => {
+  const loadSaved = useCallback(async (forceRefresh = false) => {
     try {
-      const ids = await fetchSavedMatchIds();
+      const ids = await fetchSavedMatchIds(forceRefresh);
       if (ids.length === 0) {
         setSavedMatches([]);
         return;
       }
       // Fetch each saved match via search by title isn't reliable → use detail.
-      const details = await Promise.all(ids.slice(0, 30).map((id) => import('../../services/matchesService').then((m) => m.fetchMatchDetail(id).then((d) => d.match).catch(() => null))));
+      const details = await Promise.all(ids.slice(0, 30).map((id) => import('../../services/matchesService').then((m) => m.fetchMatchDetail(id, forceRefresh).then((d) => d.match).catch(() => null))));
       setSavedMatches(details.filter((m): m is MatchSummary => Boolean(m && m.classification === classification)));
     } catch {
       setSavedMatches([]);
@@ -281,7 +281,7 @@ export function MatchBrowser({
   useFocusEffect(
     useCallback(() => {
       if (!initialised) return undefined;
-      void load(tab, true);
+      void load(tab, false);
       void loadSaved();
       return undefined;
     }, [load, tab, initialised, loadSaved]),
@@ -377,7 +377,7 @@ export function MatchBrowser({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => (showSaved ? void loadSaved() : void load(tab, true))} tintColor={colors.primaryBright} colors={[colors.primaryBright]} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => (showSaved ? void loadSaved(true) : void load(tab, true))} tintColor={colors.primaryBright} colors={[colors.primaryBright]} />}
       >
         {/* Status tabs: Active / Playing / Expired / Success */}
         <View style={styles.tabs}>

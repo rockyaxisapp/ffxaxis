@@ -363,28 +363,26 @@ export default function CallScreen() {
     }
   };
 
-  const remoteVideoTracks = videoTracks
+  const displayVideoTracks = videoTracks.filter(
+    (track) => !(track.isLocal && track.source === 'screen_share'),
+  );
+  const remoteVideoTracks = displayVideoTracks
     .filter((track) => !track.isLocal)
     .sort((a, b) => Number(b.source === 'screen_share') - Number(a.source === 'screen_share'));
-  const localCameraTrack = videoTracks.find(
+  const localCameraTrack = displayVideoTracks.find(
     (track) => track.isLocal && track.source === 'camera',
   );
-  const localScreenShareTrack = videoTracks.find(
-    (track) => track.isLocal && track.source === 'screen_share',
-  );
   const callVideoTracks = isGroup
-    ? [...videoTracks].sort(
+    ? [...displayVideoTracks].sort(
         (a, b) => Number(b.source === 'screen_share') - Number(a.source === 'screen_share'),
       )
     : remoteVideoTracks.some((track) => track.source === 'screen_share')
       ? remoteVideoTracks.filter((track) => track.source === 'screen_share')
-      : localScreenShareTrack
-        ? [localScreenShareTrack]
-    : remoteVideoTracks.length > 0
-      ? remoteVideoTracks
-      : localCameraTrack
-        ? [localCameraTrack]
-        : [];
+      : remoteVideoTracks.length > 0
+        ? remoteVideoTracks
+        : localCameraTrack
+          ? [localCameraTrack]
+          : [];
   const isGallery = isGroup && callVideoTracks.length > 1;
   const pipVideoTrack = callVideoTracks[0];
 

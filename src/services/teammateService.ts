@@ -6,12 +6,12 @@ import type {
   TeammateRequestPage,
 } from '../types/teammate';
 
-export async function fetchTeammateRequests(search = '', cursor?: string): Promise<TeammateRequestPage> {
+export async function fetchTeammateRequests(search = '', cursor?: string, forceRefresh = false): Promise<TeammateRequestPage> {
   const params = new URLSearchParams();
   if (search.trim().length >= 2) params.set('search', search.trim());
   if (cursor) params.set('cursor', cursor);
   const query = params.toString();
-  return apiRequest<TeammateRequestPage>(`/api/teammates${query ? `?${query}` : ''}`);
+  return apiRequest<TeammateRequestPage>(`/api/teammates${query ? `?${query}` : ''}`, { forceRefresh });
 }
 
 export async function createTeammateRequest(
@@ -23,9 +23,9 @@ export async function createTeammateRequest(
   });
 }
 
-export async function fetchMyTeammateRequests(cursor?: string): Promise<MyTeammateRequestPage> {
+export async function fetchMyTeammateRequests(cursor?: string, forceRefresh = false): Promise<MyTeammateRequestPage> {
   const cursorParam = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-  return apiRequest<MyTeammateRequestPage>(`/api/teammates/mine${cursorParam}`);
+  return apiRequest<MyTeammateRequestPage>(`/api/teammates/mine${cursorParam}`, { forceRefresh });
 }
 
 export async function updateTeammateRequest(

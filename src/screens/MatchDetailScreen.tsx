@@ -162,14 +162,14 @@ export default function MatchDetailScreen() {
       setError(null);
       try {
         const [data, definitions] = await Promise.all([
-          fetchMatchDetail(matchId),
+          fetchMatchDetail(matchId, isRefresh),
           fetchMatchMetaDefinitions().catch(() => null),
         ]);
         setDetail(data);
         setDefs(definitions);
         // Saved/bookmark state.
         try {
-          const ids = await fetchSavedMatchIds();
+          const ids = await fetchSavedMatchIds(isRefresh);
           setSaved(ids.includes(matchId));
         } catch {
           setSaved(false);

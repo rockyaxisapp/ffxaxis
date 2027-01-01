@@ -7,10 +7,10 @@ import type {
   SupportTicket,
 } from '../types/support';
 
-export async function fetchSupportTickets(cursor?: string): Promise<SupportPage<SupportTicket>> {
+export async function fetchSupportTickets(cursor?: string, forceRefresh = false): Promise<SupportPage<SupportTicket>> {
   const query = new URLSearchParams({ limit: '20' });
   if (cursor) query.set('cursor', cursor);
-  return apiRequest<SupportPage<SupportTicket>>(`/api/support/tickets?${query.toString()}`);
+  return apiRequest<SupportPage<SupportTicket>>(`/api/support/tickets?${query.toString()}`, { forceRefresh });
 }
 
 export async function createSupportTicket(input: {

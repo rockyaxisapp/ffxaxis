@@ -224,7 +224,7 @@ export default function SupportScreen() {
     setTicketsLoading(true);
     setTicketsError(null);
     try {
-      const page = await fetchSupportTickets();
+      const page = await fetchSupportTickets(undefined, true);
       setTickets(page.items);
       setTicketCursor(page.nextCursor);
     } catch (err) {

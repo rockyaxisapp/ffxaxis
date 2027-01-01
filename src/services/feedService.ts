@@ -15,6 +15,7 @@ export const FEED_PAGE_SIZE = 8;
 export async function fetchFeedPosts(
   query: FeedPostQuery = {},
   cursor?: string,
+  forceRefresh = false,
 ): Promise<FeedPostsPage> {
   const params = new URLSearchParams({ limit: String(query.limit ?? FEED_PAGE_SIZE) });
   if (query.scope) params.set('scope', query.scope);
@@ -24,12 +25,12 @@ export async function fetchFeedPosts(
   params.set('facets', '0');
   if (cursor) params.set('cursor', cursor);
   try {
-    return await apiRequest<FeedPostsPage>(`/api/feed/posts?${params.toString()}`);
+    return await apiRequest<FeedPostsPage>(`/api/feed/posts?${params.toString()}`, { forceRefresh });
   } catch (error) {
     // A stale cursor (deleted post) is recoverable — fall back to the first page.
     if (cursor && error instanceof Error && /cursor/i.test(error.message)) {
       params.delete('cursor');
-      return apiRequest<FeedPostsPage>(`/api/feed/posts?${params.toString()}`);
+      return apiRequest<FeedPostsPage>(`/api/feed/posts?${params.toString()}`, { forceRefresh });
     }
     throw error;
   }
