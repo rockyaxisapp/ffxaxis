@@ -167,6 +167,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             actionId,
             data,
             response.userText,
+            false,
+            response.notification.request.identifier,
           ).catch((error: unknown) => console.warn('[push] foreground notification action failed:', error));
         }
         return;

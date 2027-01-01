@@ -222,6 +222,7 @@ export async function joinCall(
             throw new Error('The camera track could not be enabled.');
           }
           if (
+            !cameraEnabled ||
             cameraTrack.mediaStreamTrack.readyState !== 'live' ||
             cameraTrack.mediaStreamTrack.muted
           ) {
@@ -305,12 +306,7 @@ export async function joinCall(
           if (!cameraTrack) {
             throw new Error('The camera track could not be restored after screen sharing.');
           }
-          if (
-            cameraTrack.mediaStreamTrack.readyState !== 'live' ||
-            cameraTrack.mediaStreamTrack.muted
-          ) {
-            await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
-          }
+          await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
           cameraEnabled = true;
           publishVideoTracks();
         }

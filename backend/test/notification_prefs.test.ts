@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   DEFAULT_NOTIFICATION_PREFS,
   NotificationPrefsSchema,
+  buildPushMessage,
   chatNotificationCategory,
   matchNotificationCategory,
 } from '../src/services/notification_prefs.js';
@@ -74,6 +75,36 @@ test('chat notification category classification', () => {
   assert.equal(chatNotificationCategory('groupMessage'), 'chatMessages');
   assert.equal(chatNotificationCategory('call'), 'calls');
   assert.equal(chatNotificationCategory('missedCall'), 'missedCalls');
+});
+
+test('Android chat and call pushes use Expo-compatible data payloads with action categories', () => {
+  const chat = buildPushMessage(['chat-token'], {
+    title: 'Sender',
+    body: 'Hello',
+    category: 'chatMessages',
+    categoryId: 'chat_message',
+    channel: 'chats',
+    imageUrl: 'https://example.test/avatar.png',
+    data: { type: 'chat_message', conversationId: 'conversation', messageId: 'message' },
+  });
+  assert.equal(chat.notification, undefined);
+  assert.equal(chat.data.categoryId, 'chat_message');
+  assert.equal(chat.data.title, 'Sender');
+  assert.equal(chat.data.message, 'Hello');
+  assert.equal(chat.data.channelId, 'chats');
+  assert.equal(chat.data.imageUrl, 'https://example.test/avatar.png');
+
+  const call = buildPushMessage(['call-token'], {
+    title: 'Caller',
+    body: 'Incoming video call',
+    category: 'calls',
+    categoryId: 'incoming_call',
+    channel: 'calls',
+    data: { type: 'incoming_call', callId: 'call' },
+  });
+  assert.equal(call.notification, undefined);
+  assert.equal(call.data.categoryId, 'incoming_call');
+  assert.equal(call.data.callId, 'call');
 });
 
 test('account deletion authorization: owner may delete, admins may delete others, plain users may not', () => {

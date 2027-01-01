@@ -24,6 +24,7 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(TASK_NAME, async (
       contentData as Record<string, unknown>,
       data.userText,
       true,
+      data.notification.request.identifier,
     );
   } catch (taskError) {
     console.warn('[push] notification action failed:', taskError);

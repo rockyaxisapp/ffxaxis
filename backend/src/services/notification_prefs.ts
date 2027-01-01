@@ -1,5 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
-import { getMessaging } from 'firebase-admin/messaging';
+import { getMessaging, type MulticastMessage } from 'firebase-admin/messaging';
 import { z } from 'zod';
 
 import { firestore } from '../lib/firebase.js';
@@ -116,6 +116,42 @@ const DEFAULT_PREFS: NotificationPrefs = {
 
 /** Categories that are critical account/security notices and bypass prefs. */
 const CRITICAL: ReadonlySet<NotificationCategory> = new Set();
+
+export function buildPushMessage(
+  tokens: string[],
+  input: {
+    title: string;
+    body: string;
+    category: NotificationCategory;
+    data?: Record<string, string>;
+    channel?: 'community' | 'matches' | 'chats' | 'calls';
+    categoryId?: string;
+    imageUrl?: string;
+  },
+): MulticastMessage {
+  const data: Record<string, string> = {
+    category: input.category,
+    ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+    ...(input.data ?? {}),
+    title: input.title,
+    message: input.body,
+    channelId: input.channel ?? 'community',
+    ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
+  };
+  return {
+    tokens,
+    data,
+    android: { priority: 'high' },
+    apns: {
+      payload: {
+        aps: {
+          alert: { title: input.title, body: input.body },
+          sound: 'default',
+        },
+      },
+    },
+  };
+}
 
 function mapPrefs(d: Record<string, unknown>): NotificationPrefs {
   const customRaw = (d.custom && typeof d.custom === 'object' ? d.custom : {}) as Record<string, unknown>;
@@ -251,24 +287,7 @@ export async function sendPushToUser(
     const tokens = Array.isArray(tokensRaw) ? tokensRaw.filter((t): t is string => typeof t === 'string' && t.length > 0) : [];
     if (tokens.length === 0) return { sent: false, tokens: 0 };
 
-    const data: Record<string, string> = {
-      category: input.category,
-      ...(input.categoryId ? { categoryId: input.categoryId } : {}),
-      ...(input.data ?? {}),
-    };
-    const response = await getMessaging().sendEachForMulticast({
-      tokens,
-      notification: { title: input.title, body: input.body },
-      data,
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: input.channel ?? 'community',
-          ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
-        },
-      },
-      apns: { payload: { aps: { sound: 'default' } } },
-    });
+    const response = await getMessaging().sendEachForMulticast(buildPushMessage(tokens, input));
 
     const invalid: string[] = [];
     response.responses.forEach((res, i) => {

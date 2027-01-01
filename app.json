@@ -35,6 +35,7 @@
       "expo-notifications",
       "@react-native-google-signin/google-signin",
       "./plugins/with-google-debug-signing",
+      "./plugins/with-notification-data-image",
       "expo-audio",
       "./plugins/with-call-continuity",
       [

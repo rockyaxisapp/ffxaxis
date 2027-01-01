@@ -1,3 +1,5 @@
+import * as Notifications from 'expo-notifications';
+
 import type { ReactionType } from '../types/chat';
 
 const reactionByAction: Record<string, ReactionType> = {
@@ -11,10 +13,12 @@ export async function executeSystemNotificationAction(
   data: Record<string, unknown>,
   userText?: string,
   restoreSession = false,
+  notificationId?: string,
 ): Promise<boolean> {
   const callId = typeof data.callId === 'string' ? data.callId : '';
   const conversationId = typeof data.conversationId === 'string' ? data.conversationId : '';
   const messageId = typeof data.messageId === 'string' ? data.messageId : '';
+  let handled = false;
 
   if (actionIdentifier === 'decline_call' && callId) {
     if (restoreSession) {
@@ -23,12 +27,8 @@ export async function executeSystemNotificationAction(
     }
     const { callAction } = await import('./chatService');
     await callAction(callId, 'reject');
-    return true;
-  }
-
-  if (!conversationId || !messageId) return false;
-
-  if (actionIdentifier === 'reply_message' && userText?.trim()) {
+    handled = true;
+  } else if (conversationId && messageId && actionIdentifier === 'reply_message' && userText?.trim()) {
     if (restoreSession) {
       const { restoreBackendSession } = await import('./apiClient');
       await restoreBackendSession();
@@ -38,19 +38,19 @@ export async function executeSystemNotificationAction(
       text: userText.trim(),
       replyToMessageId: messageId,
     });
-    return true;
-  }
-
-  const reaction = reactionByAction[actionIdentifier];
-  if (reaction) {
+    handled = true;
+  } else if (conversationId && messageId && reactionByAction[actionIdentifier]) {
     if (restoreSession) {
       const { restoreBackendSession } = await import('./apiClient');
       await restoreBackendSession();
     }
     const { reactToChatMessage } = await import('./chatService');
-    await reactToChatMessage(conversationId, messageId, reaction);
-    return true;
+    await reactToChatMessage(conversationId, messageId, reactionByAction[actionIdentifier]);
+    handled = true;
   }
 
-  return false;
+  if (handled && notificationId) {
+    await Notifications.dismissNotificationAsync(notificationId);
+  }
+  return handled;
 }
