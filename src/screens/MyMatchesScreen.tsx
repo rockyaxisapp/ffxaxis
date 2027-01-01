@@ -296,6 +296,10 @@ export default function MyMatchesScreen() {
                 <Ionicons name="trophy-outline" size={15} color={colors.primaryBright} />
                 <Text style={styles.emptyBtnText}>Competitive Matches</Text>
               </Pressable>
+              <Pressable onPress={() => navigation.navigate('CreatorMatches')} style={styles.emptyBtn} accessibilityRole="button" accessibilityLabel="Browse Creators Matches">
+                <Ionicons name="people-circle-outline" size={15} color={colors.primaryBright} />
+                <Text style={styles.emptyBtnText}>Creators Matches</Text>
+              </Pressable>
             </View>
           </View>
         ) : (

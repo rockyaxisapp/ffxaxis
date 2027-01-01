@@ -48,6 +48,9 @@ import TeamIdDisplayScreen from '../screens/TeamIdDisplayScreen';
 import TeamHistoryScreen from '../screens/TeamHistoryScreen';
 import MatchesScreen from '../screens/MatchesScreen';
 import CompetitiveMatchesScreen from '../screens/CompetitiveMatchesScreen';
+import CreatorMatchesScreen from '../screens/CreatorMatchesScreen';
+import CreatorMatchCreateScreen from '../screens/CreatorMatchCreateScreen';
+import CreatorMatchManageScreen from '../screens/CreatorMatchManageScreen';
 import MyMatchesScreen from '../screens/MyMatchesScreen';
 import MatchDetailScreen from '../screens/MatchDetailScreen';
 import MatchResultScreen from '../screens/MatchResultScreen';
@@ -235,6 +238,21 @@ function MainApp() {
       <MainStack.Screen
         name="CompetitiveMatches"
         component={CompetitiveMatchesScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="CreatorMatches"
+        component={CreatorMatchesScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="CreatorMatchCreate"
+        component={CreatorMatchCreateScreen}
+        options={{ contentStyle: { backgroundColor: '#05070D' } }}
+      />
+      <MainStack.Screen
+        name="CreatorMatchManage"
+        component={CreatorMatchManageScreen}
         options={{ contentStyle: { backgroundColor: '#05070D' } }}
       />
       <MainStack.Screen

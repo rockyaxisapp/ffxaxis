@@ -323,8 +323,8 @@ export const CreateMatchSchema = z
     status: MatchStatusSchema.default('draft'),
     /** Competition type for future sections (fun / tournament / private / giveaways / esports). */
     competitionType: z.string().trim().min(2).max(40).default('esports'),
-    /** Classification: eSports feed ('esports') or competitive feed ('competitive'). */
-    classification: z.enum(['esports', 'competitive']).optional(),
+    /** Classification: eSports feed ('esports'), competitive feed ('competitive') or creator-created ('creator'). */
+    classification: z.enum(['esports', 'competitive', 'creator']).optional(),
     visibility: z.enum(['public', 'private', 'hidden', 'invite_only']).default('public'),
     logoUrl: z.string().trim().max(1000).default(''),
     /** Registration mode: team (existing Team System) or individual (user profile). */
@@ -502,6 +502,7 @@ export const MatchSettingsSchema = z
     defaultDisputeHours: z.number().int().min(0).max(720).optional(),
     credentialSecretHint: z.string().trim().max(120).optional(),
     matchAutoExpireHours: z.number().int().min(1).max(720).optional(),
+    ongoingMaxHours: z.number().int().min(1).max(720).optional(),
     registrationAutoCloseAtStart: z.boolean().optional(),
     reminderLeadMinutes: z.number().int().min(0).max(1440).optional(),
   })
@@ -553,5 +554,93 @@ export const ReportEvidenceUploadSchema = z
     url: z.string().trim().max(1000),
     kind: z.enum(['image', 'audio', 'video']).default('image'),
     name: z.string().trim().max(120).default(''),
+  })
+  .strict();
+
+/* ------------------------------------------------------------------ */
+/* Creators Matches (any registered user can host)                      */
+/* ------------------------------------------------------------------ */
+
+/** Creator-controlled fields admin can enable/disable/label in the creation form. */
+export const CREATOR_FORM_FIELDS = [
+  'title',
+  'description',
+  'coverImageUrl',
+  'competitionType',
+  'gameMode',
+  'map',
+  'teamMode',
+  'registrationType',
+  'maxPlayers',
+  'maxTeams',
+  'matchDate',
+  'startTime',
+  'registrationClosesAt',
+  'rulesText',
+  'announcement',
+] as const;
+export type CreatorFormField = (typeof CREATOR_FORM_FIELDS)[number];
+
+/** Admin configuration for the Creators Matches creation form (dynamic). */
+export const CreatorFieldConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    required: z.boolean().default(false),
+    label: z.string().trim().max(60).optional(),
+  })
+  .strict();
+
+export const CreatorMatchConfigSchema = z
+  .object({
+    /** Whether creators can create matches at all (global toggle). */
+    enabled: z.boolean().default(true),
+    /** Competition types creators may pick (e.g. fun, giveaway, custom). */
+    allowedTypes: z.array(z.string().trim().min(2).max(40)).max(20).default(['fun', 'giveaway']),
+    /** Per-field config: enabled / required / custom label. Keys = CREATOR_FORM_FIELDS. */
+    fields: z.record(z.string(), CreatorFieldConfigSchema).default({}),
+    /** Whether creator matches need admin approval before going live. */
+    requireApproval: z.boolean().default(false),
+  })
+  .partial()
+  .strict();
+
+/**
+ * What a creator may send when creating/updating their own match.
+ * NOTE: classification, categoryId, eligibility (team-rank) etc. are NOT accepted
+ * here — the backend forces classification='creator' and ignores admin-only
+ * sections so creators can never create eSports / official matches.
+ */
+export const CreatorMatchInputSchema = z
+  .object({
+    title: z.string().trim().min(3).max(120).optional(),
+    description: z.string().trim().max(4000).optional(),
+    coverImageUrl: z.string().trim().max(1000).optional(),
+    competitionType: z.string().trim().min(2).max(40).optional(),
+    gameMode: z.string().trim().max(40).optional(),
+    map: z.string().trim().max(40).optional(),
+    teamMode: z.string().trim().max(40).optional(),
+    /** Solo = individual registration; Duo/Squad = team registration. */
+    registrationType: z.enum(['individual', 'team']).optional(),
+    /** Individual cap (solo). */
+    maxPlayers: z.number().int().min(1).max(10000).nullable().optional(),
+    /** Team cap. */
+    maxTeams: z.number().int().min(1).max(10000).nullable().optional(),
+    matchDate: z.string().trim().max(40).optional(),
+    startTime: z.string().trim().max(20).optional(),
+    registrationClosesAt: z.string().trim().max(40).optional(),
+    rulesText: z.string().trim().max(4000).optional(),
+    announcement: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const CreatorMatchPatchSchema = CreatorMatchInputSchema.partial().strict();
+
+/** Register for a match with an optional SELECTED team roster (Duo=2, Squad=4). */
+export const RegisterMatchWithRosterSchema = z
+  .object({
+    inviteToken: z.string().trim().max(300).optional(),
+    teamId: z.string().trim().max(128).optional(),
+    /** Player uids selected by the team leader (must belong to the team). */
+    playerUids: z.array(z.string().trim().min(1).max(128)).max(8).optional(),
   })
   .strict();

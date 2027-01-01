@@ -70,6 +70,9 @@ export type MainStackParamList = {
   Legal: { variant: 'privacy' | 'terms' };
   EsportsMatches: undefined;
   CompetitiveMatches: undefined;
+  CreatorMatches: undefined;
+  CreatorMatchCreate: undefined;
+  CreatorMatchManage: { matchId: string; title?: string; status?: string };
   MyMatches: undefined;
   MatchDetail: { matchId: string };
   MatchResult: { matchId: string };

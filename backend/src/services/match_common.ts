@@ -67,6 +67,25 @@ export function nowIso(): string {
 /** Default window (minutes) within which two matches are treated as a time conflict. */
 export const DEFAULT_MATCH_CONFLICT_WINDOW_MINUTES = 60;
 
+/**
+ * Pure lifecycle decision at match start time:
+ *  - if valid credentials were released BEFORE the scheduled start → match becomes
+ *    Ongoing ('playing')
+ *  - otherwise → Expired (ROOM_CREDENTIALS_NOT_RELEASED)
+ * A release AT or AFTER start never prevents expiry.
+ */
+export function decideAtStart(input: {
+  startMs: number;
+  hasCredentials: boolean;
+  released: boolean;
+  releasedAtMs: number | null;
+}): 'ongoing' | 'expired' {
+  if (!input.hasCredentials) return 'expired';
+  if (!input.released) return 'expired';
+  if (input.releasedAtMs === null || !Number.isFinite(input.releasedAtMs)) return 'expired';
+  return input.releasedAtMs < input.startMs ? 'ongoing' : 'expired';
+}
+
 /** Parses a match schedule into a start timestamp (NPT), or null when unparseable. */
 export function matchStartsAtMs(schedule: {
   matchDate: string | null;

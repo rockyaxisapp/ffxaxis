@@ -98,11 +98,16 @@ export async function fetchMatchEligibility(id: string): Promise<MatchEligibilit
   return apiRequest<MatchEligibilityView>(`/api/matches/${encodeURIComponent(id)}/eligibility`);
 }
 
-export async function registerTeamForMatch(id: string): Promise<{
+export async function registerTeamForMatch(id: string, options?: { playerUids?: string[]; teamId?: string }): Promise<{
   registration: string;
   match: { registeredTeams: number; registeredPlayers: number; waitlistedTeams: number; roomCapacity: number | null; registrationOpen: boolean; status: string };
 }> {
-  return apiRequest(`/api/matches/${encodeURIComponent(id)}/register`, { method: 'POST' });
+  return apiRequest(`/api/matches/${encodeURIComponent(id)}/register`, {
+    method: 'POST',
+    body: options && (options.playerUids || options.teamId)
+      ? { ...(options.playerUids ? { playerUids: options.playerUids } : {}), ...(options.teamId ? { teamId: options.teamId } : {}) }
+      : undefined,
+  });
 }
 
 export async function cancelMatchRegistration(id: string): Promise<{

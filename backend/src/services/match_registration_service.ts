@@ -449,7 +449,7 @@ export interface RegisterTeamResult {
   };
 }
 
-export async function registerTeamForMatch(uid: string, matchId: string, inviteToken?: string, teamId?: string): Promise<RegisterTeamResult> {
+export async function registerTeamForMatch(uid: string, matchId: string, inviteToken?: string, teamId?: string, selectedPlayerUids?: string[]): Promise<RegisterTeamResult> {
   const match = await getMatchView(matchId);
   if (!match) throw new ApiError(404, 'match_not_found', 'Match not found');
   // Registration type: individual matches are registered via registerIndividualForMatch.
@@ -490,7 +490,27 @@ export async function registerTeamForMatch(uid: string, matchId: string, inviteT
   const matchRef = d.collection(MATCH.matches).doc(matchId);
   const regRef = d.collection(MATCH.registrations).doc(registrationDocId(matchId, team.teamId));
   const teamSize = match.config?.team?.players ?? 4;
-  const snapshot: RegisteredTeamSnapshotPlayer[] = team.roster.slice(0, teamSize);
+  // Selected roster: the leader may pick exactly `teamSize` players from the team
+  // (Duo=2, Squad=4). If none are supplied we fall back to the first N roster
+  // players (backward compatible). Selected uids must all belong to the team.
+  let snapshot: RegisteredTeamSnapshotPlayer[];
+  if (Array.isArray(selectedPlayerUids) && selectedPlayerUids.length > 0) {
+    const wanted = Array.from(new Set(selectedPlayerUids));
+    if (wanted.length !== teamSize) {
+      throw new ApiError(400, 'invalid_roster_size', `Select exactly ${teamSize} player(s) for this match.`);
+    }
+    const picked: RegisteredTeamSnapshotPlayer[] = [];
+    for (const puid of wanted) {
+      const member = team.roster.find((p) => p.uid === puid);
+      if (!member) {
+        throw new ApiError(400, 'invalid_roster_player', 'A selected player is not part of your team.');
+      }
+      picked.push(member);
+    }
+    snapshot = picked;
+  } else {
+    snapshot = team.roster.slice(0, teamSize);
+  }
 
   let resultStatus: RegistrationView['status'] = match.approvalMode === 'manual' ? 'pending' : 'confirmed';
   let updatedCounters = { registeredTeams: 0, registeredPlayers: 0, waitlistedTeams: 0 };
@@ -554,6 +574,20 @@ export async function registerTeamForMatch(uid: string, matchId: string, inviteT
     }
     if (regSnap.exists && !['cancelled', 'rejected', 'disqualified'].includes(str(regSnap.data()?.status))) {
       throw new ApiError(409, 'already_registered', 'Your team is already registered for this match.');
+    }
+    // A player can only participate in ONE registration in this match (prevents a
+    // player being picked by two different team registrations).
+    if (confirmedRegs.docs.length >= 0) {
+      const myUids = new Set(snapshot.map((p) => p.uid));
+      const clash = confirmedRegs.docs.find((doc) => {
+        if (doc.id === regRef.id) return false;
+        if (['cancelled', 'rejected', 'disqualified'].includes(str(doc.data().status))) return false;
+        const roster = Array.isArray(doc.data().roster) ? (doc.data().roster as { uid?: string }[]) : [];
+        return roster.some((p) => p.uid && myUids.has(p.uid));
+      });
+      if (clash) {
+        throw new ApiError(409, 'player_already_registered', 'One of the selected players is already registered in this match with another team.');
+      }
     }
     const capacity = data.capacity ?? {};
     const confirmedCount = confirmedRegs.size;
@@ -1476,7 +1510,9 @@ export async function getMatchCredentialsForUser(uid: string, matchId: string): 
   const regSnap = await d.collection(MATCH.registrations).doc(registrationDocId(matchId, team.teamId)).get();
   if (!regSnap.exists || regSnap.data()?.status !== 'confirmed') return base;
   const roster = Array.isArray(regSnap.data()?.roster) ? (regSnap.data()!.roster as RegisteredTeamSnapshotPlayer[]) : [];
-  if (!roster.some((p) => p.uid === uid) && str(regSnap.data()?.leaderUid) !== uid) return base;
+  // Only the SELECTED participants (roster snapshot) may view credentials — for
+  // Duo/Squad the leader only has access if they selected themselves.
+  if (!roster.some((p) => p.uid === uid)) return base;
   return {
     ...base,
     roomId: decryptSecret(creds.roomIdEnc),

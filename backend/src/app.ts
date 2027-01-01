@@ -16,6 +16,7 @@ import { communityAdminRouter } from './routes/community_admin_routes.js';
 import { chatRouter } from './routes/chat_routes.js';
 import { chatAdminRouter } from './routes/chat_admin_routes.js';
 import { groupRouter, groupAdminRouter } from './routes/group_access_routes.js';
+import { creatorMatchRouter, creatorMatchAdminRouter } from './routes/creator_match_routes.js';
 import { callRouter } from './routes/call_routes.js';
 import { teammateRouter } from './routes/teammate_routes.js';
 import { supportRouter } from './routes/support_routes.js';
@@ -145,6 +146,8 @@ export function createApp(): Express {
   app.use('/api/admin/matches', matchAdminRouter);
   app.use('/api/admin/users', adminUsersRouter);
   app.use('/api/matches', matchRouter);
+  app.use('/api/creator-matches', creatorMatchRouter);
+  app.use('/api/admin/creator-matches', creatorMatchAdminRouter);
   app.use('/api/app', appRouter);
   app.use('/api/admin/app-releases', appAdminRouter);
   app.use('/api/admin', adminRouter);

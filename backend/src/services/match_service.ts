@@ -1,4 +1,4 @@
-import { FieldValue, type DocumentData } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type DocumentData } from 'firebase-admin/firestore';
 import type { z } from 'zod';
 
 import { ApiError } from '../lib/errors.js';
@@ -7,6 +7,7 @@ import {
   MATCH,
   assertAdmin,
   bool,
+  decideAtStart,
   db,
   decodeCursor,
   encodeCursor,
@@ -231,6 +232,8 @@ export interface MatchSettingsView {
   defaultSquadSize: number;
   defaultDisputeHours: number;
   matchAutoExpireHours: number;
+  /** Max hours an Ongoing (playing) match may stay ongoing before auto-expiry (RESULT_NOT_PUBLISHED). */
+  ongoingMaxHours: number;
   registrationAutoCloseAtStart: boolean;
   credentialSecretHint: string;
   reminderLeadMinutes: number;
@@ -248,6 +251,7 @@ const DEFAULT_SETTINGS: MatchSettingsView = {
   defaultSquadSize: 4,
   defaultDisputeHours: 48,
   matchAutoExpireHours: 12,
+  ongoingMaxHours: 3,
   registrationAutoCloseAtStart: true,
   credentialSecretHint: '',
   reminderLeadMinutes: 30,
@@ -265,6 +269,7 @@ export async function getMatchSettings(): Promise<MatchSettingsView> {
     defaultSquadSize: num(data.defaultSquadSize) ?? DEFAULT_SETTINGS.defaultSquadSize,
     defaultDisputeHours: num(data.defaultDisputeHours) ?? DEFAULT_SETTINGS.defaultDisputeHours,
     matchAutoExpireHours: num(data.matchAutoExpireHours) ?? DEFAULT_SETTINGS.matchAutoExpireHours,
+  ongoingMaxHours: num(data.ongoingMaxHours) ?? DEFAULT_SETTINGS.ongoingMaxHours,
     registrationAutoCloseAtStart: data.registrationAutoCloseAtStart !== false,
     credentialSecretHint: str(data.credentialSecretHint),
     reminderLeadMinutes: num(data.reminderLeadMinutes) ?? DEFAULT_SETTINGS.reminderLeadMinutes,
@@ -457,7 +462,7 @@ export interface MatchView {
   categoryName: string;
   categoryColor: string;
   competitionType: string;
-  classification: 'esports' | 'competitive';
+  classification: 'esports' | 'competitive' | 'creator';
   visibility: 'public' | 'private' | 'hidden' | 'invite_only';
   logoUrl: string;
   registrationType: 'team' | 'individual';
@@ -839,24 +844,57 @@ export async function deleteMatch(actor: MatchActor, id: string, reason = ''): P
 export async function processScheduledMatchTransitions(): Promise<number> {
   const d = db();
   const settings = await getMatchSettings();
-  const snap = await d.collection(MATCH.matches).where('status', 'in', ['active', 'playing']).get();
+  const matchSnap = await d.collection(MATCH.matches).where('status', 'in', ['active', 'playing']).get();
   let changed = 0;
   const now = Date.now();
-  const expireAfter = settings.matchAutoExpireHours * 3_600_000;
-  for (const doc of snap.docs) {
+  const ongoingMaxMs = settings.ongoingMaxHours * 3_600_000;
+
+  for (const doc of matchSnap.docs) {
     const data = doc.data();
     const schedule = data.schedule ?? {};
     const matchDate = toIso(schedule.matchDate);
     const startTime = str(schedule.startTime);
+    const status = str(data.status);
+    const matchId = doc.id;
+
+    // --- Ongoing → auto-expire if the result was never finalized within the max duration.
+    if (status === 'playing') {
+      const startedMs = data.startedAt instanceof Timestamp
+        ? data.startedAt.toMillis()
+        : data.startedAt ? Date.parse(toIso(data.startedAt) ?? '') : NaN;
+      if (Number.isFinite(startedMs) && startedMs + ongoingMaxMs < now) {
+        const ok = await expireMatchAtomically(matchId, 'RESULT_NOT_PUBLISHED');
+        if (ok) changed += 1;
+      }
+      continue;
+    }
+
     if (!matchDate || !startTime) continue;
     const datePart = matchDate.slice(0, 10);
     const timePart = /^\d{2}:\d{2}$/.test(startTime) ? startTime : startTime.slice(0, 5);
     const startsAt = new Date(`${datePart}T${timePart}:00+05:45`);
     if (Number.isNaN(startsAt.getTime())) continue;
     const startMs = startsAt.getTime();
-    const status = str(data.status);
-    // Auto: at match start time, active → playing.
-    if (status === 'active' && startMs <= now) {
+
+    // Not yet at start time.
+    if (startMs > now) continue;
+
+    // --- Start time reached: atomic credential-release-vs-expiry decision.
+    // Read the credentials doc inside the transaction to decide Ongoing vs Expired.
+    const credentials = await d.collection(MATCH.credentials).doc(matchId).get();
+    const c = credentials.data() ?? {};
+    const hasCreds = Boolean(c.roomIdEnc || c.passwordEnc);
+    // A release only counts if it happened BEFORE the scheduled start.
+    const releasedAtMs = c.releasedAt instanceof Timestamp ? c.releasedAt.toMillis() : c.releasedAt ? Date.parse(toIso(c.releasedAt) ?? '') : NaN;
+    const decision = decideAtStart({
+      startMs,
+      hasCredentials: hasCreds,
+      released: c.visible === true,
+      releasedAtMs: Number.isFinite(releasedAtMs) ? releasedAtMs : null,
+    });
+
+    if (decision === 'ongoing') {
+      // Released in time → Ongoing.
       await doc.ref.update({
         status: 'playing',
         startedAt: data.startedAt ?? FieldValue.serverTimestamp(),
@@ -864,15 +902,47 @@ export async function processScheduledMatchTransitions(): Promise<number> {
         autoStarted: true,
       });
       changed += 1;
-      continue;
-    }
-    // Auto-expire: after the configured hours past start.
-    if (startMs + expireAfter < now && data.endedAt === undefined) {
-      await doc.ref.update({ status: 'expired', endedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), autoExpired: true });
-      changed += 1;
+    } else {
+      const ok = await expireMatchAtomically(matchId, 'ROOM_CREDENTIALS_NOT_RELEASED');
+      if (ok) changed += 1;
     }
   }
+  if (changed > 0) {
+    await invalidateMatches().catch(() => undefined);
+    await invalidateMatchCategories().catch(() => undefined);
+  }
   return changed;
+}
+
+/**
+ * Atomically expires an Upcoming/Ongoing match with a recorded expiry reason.
+ * Transactional: it re-reads the status and only expires if still active/playing,
+ * so concurrent creator actions (finalize/cancel) or a concurrent credential release
+ * are handled safely and never double-expired.
+ */
+export async function expireMatchAtomically(matchId: string, reason: 'ROOM_CREDENTIALS_NOT_RELEASED' | 'RESULT_NOT_PUBLISHED'): Promise<boolean> {
+  const d = db();
+  const ref = d.collection(MATCH.matches).doc(matchId);
+  try {
+    return await d.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return false;
+      const status = str(snap.data()?.status);
+      if (status !== 'active' && status !== 'playing') return false;
+      const now = FieldValue.serverTimestamp();
+      tx.update(ref, {
+        status: 'expired',
+        expiryReason: reason,
+        expiredAt: now,
+        endedAt: snap.data()?.endedAt ?? now,
+        autoExpired: true,
+        updatedAt: now,
+      });
+      return true;
+    });
+  } catch {
+    return false;
+  }
 }
 
 /* ------------------------------------------------------------------ */

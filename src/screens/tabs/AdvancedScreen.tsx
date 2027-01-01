@@ -32,6 +32,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { icon: 'calendar-outline', label: 'eSports Matches', route: 'EsportsMatches' },
       { icon: 'ribbon-outline', label: 'Competitive Matches', route: 'CompetitiveMatches' },
       { icon: 'person-circle-outline', label: 'My Matches', route: 'MyMatches' },
+      { icon: 'people-circle-outline', label: 'Creators Matches', route: 'CreatorMatches' },
     ],
   },
   {

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PlayerSelectionModal, type SelectablePlayer } from '../components/matches/PlayerSelectionModal';
+import { fetchMyTeam } from '../services/esportsService';
 import {
   ActivityIndicator,
   Image,
@@ -212,6 +214,9 @@ export default function MatchDetailScreen() {
   const eligibility = detail?.eligibility ?? null;
   const registration = detail?.registration ?? null;
   const result = detail?.result ?? null;
+  const [playerPicker, setPlayerPicker] = useState<{ required: number } | null>(null);
+  const [teamPlayers, setTeamPlayers] = useState<SelectablePlayer[]>([]);
+  const [teamLoaded, setTeamLoaded] = useState(false);
 
   const join = async () => {
     if (!match) return;
@@ -219,9 +224,41 @@ export default function MatchDetailScreen() {
       showDialog('Cannot join', eligibility.reason ?? 'Your team is not eligible for this match.');
       return;
     }
+    const teamSize = Number((match as unknown as { config?: { team?: { players?: number } } }).config?.team?.players ?? 4);
+    // Team matches: the leader selects exactly `teamSize` players (Duo=2, Squad=4)
+    // from their team via the shared player-selection modal.
+    if (match.registrationType !== 'individual') {
+      try {
+        const res = await fetchMyTeam();
+        const roster = (res.team?.members ?? []).map((m) => ({
+          uid: m.uid,
+          username: m.username,
+          realName: m.realName,
+          ign: m.ign,
+          gameUid: m.gameUid,
+          avatar: m.avatar,
+          role: m.role,
+        }));
+        setTeamPlayers(roster);
+        setTeamLoaded(true);
+        if (roster.length < teamSize) {
+          showDialog('Team too small', `You need at least ${teamSize} team members to register for this match.`);
+          return;
+        }
+        setPlayerPicker({ required: teamSize });
+      } catch (err) {
+        showDialog('Could not load your team', err instanceof Error ? err.message : 'Try again.');
+      }
+      return;
+    }
+    await doRegister();
+  };
+
+  const doRegister = async (playerUids?: string[]) => {
+    if (!match) return;
     setJoining(true);
     try {
-      await registerTeamForMatch(match.id);
+      await registerTeamForMatch(match.id, playerUids ? { playerUids } : undefined);
       showToast('Registration confirmed!', 'checkmark-circle');
       await load(true);
     } catch (err) {
@@ -724,6 +761,16 @@ export default function MatchDetailScreen() {
 
       {reportOpen ? <ReportModal matchId={match.id} onClose={() => setReportOpen(false)} onSubmitted={() => { setReportOpen(false); void load(true); }} /> : null}
       {disputeOpen ? <DisputeModal matchId={match.id} onClose={() => setDisputeOpen(false)} onSubmitted={() => { setDisputeOpen(false); void load(true); }} /> : null}
+      {playerPicker && teamLoaded ? (
+        <PlayerSelectionModal
+          visible={true}
+          players={teamPlayers}
+          required={playerPicker.required}
+          title={playerPicker.required === 2 ? 'Select 2 players (Duo)' : `Select ${playerPicker.required} players (Squad)`}
+          onCancel={() => setPlayerPicker(null)}
+          onConfirm={(uids) => { setPlayerPicker(null); void doRegister(uids); }}
+        />
+      ) : null}
     </EsportsScaffold>
   );
 }

@@ -268,7 +268,8 @@ matchRouter.post(
   asyncHandler(async (req, res) => {
     const token = typeof req.body?.inviteToken === 'string' ? req.body.inviteToken : undefined;
     const teamId = typeof req.body?.teamId === 'string' && req.body.teamId.trim() ? req.body.teamId.trim() : undefined;
-    const result = await registerTeamForMatch(req.session!.sub, String(req.params.id), token, teamId);
+    const playerUids = Array.isArray(req.body?.playerUids) ? (req.body.playerUids as unknown[]).filter((v): v is string => typeof v === 'string') : undefined;
+    const result = await registerTeamForMatch(req.session!.sub, String(req.params.id), token, teamId, playerUids);
     res.status(201).json({ ok: true, data: result });
   }),
 );

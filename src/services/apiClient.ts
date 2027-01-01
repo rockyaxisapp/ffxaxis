@@ -247,7 +247,7 @@ export async function updateStoredUser(user: UserProfile): Promise<void> {
 export async function apiRequest<T>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
     authenticated?: boolean;
     cache?: boolean;
