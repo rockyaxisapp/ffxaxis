@@ -37,6 +37,7 @@ export interface CallVideoTrack {
   participantName: string;
   source: 'camera' | 'screen_share';
   isLocal: boolean;
+  mirror: boolean;
   track: VideoTrack;
 }
 
@@ -131,6 +132,7 @@ export async function joinCall(
           participantName: participant.name || participant.identity,
           source: publication.source === lk.Track.Source.ScreenShare ? 'screen_share' as const : 'camera' as const,
           isLocal,
+          mirror: isLocal && publication.source === lk.Track.Source.Camera && cameraFacingMode === 'user',
           track,
         }];
       }),
@@ -214,6 +216,18 @@ export async function joinCall(
     async setCameraEnabled(enabled) {
       await runMediaOperation(async () => {
         await localParticipant.setCameraEnabled(enabled, { facingMode: cameraFacingMode });
+        if (enabled) {
+          const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
+          if (!cameraTrack) {
+            throw new Error('The camera track could not be enabled.');
+          }
+          if (
+            cameraTrack.mediaStreamTrack.readyState !== 'live' ||
+            cameraTrack.mediaStreamTrack.muted
+          ) {
+            await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
+          }
+        }
         cameraEnabled = enabled;
         if (screenSharing) cameraBeforeShare = enabled;
         publishVideoTracks();

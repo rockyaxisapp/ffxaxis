@@ -392,7 +392,7 @@ export default function CallScreen() {
         {pipVideoTrack ? (
           <LiveVideoTile
             track={pipVideoTrack.track}
-            isLocal={pipVideoTrack.isLocal}
+            mirror={pipVideoTrack.mirror}
             objectFit={pipVideoTrack.source === 'screen_share' ? 'contain' : 'cover'}
           />
         ) : (
@@ -496,7 +496,7 @@ export default function CallScreen() {
                   >
                     <LiveVideoTile
                       track={item.track}
-                      isLocal={item.isLocal}
+                      mirror={item.mirror}
                       objectFit={item.source === 'screen_share' ? 'contain' : 'cover'}
                     />
                     <View style={styles.videoNamePill}>
@@ -534,7 +534,7 @@ export default function CallScreen() {
             ) : null}
             {!isGroup && remoteVideoTracks.length > 0 && localCameraTrack ? (
               <View style={styles.localPreview}>
-                <LiveVideoTile track={localCameraTrack.track} isLocal />
+                <LiveVideoTile track={localCameraTrack.track} mirror={localCameraTrack.mirror} />
               </View>
             ) : null}
           </>
@@ -619,11 +619,11 @@ function ControlButton({
 
 function LiveVideoTile({
   track,
-  isLocal,
+  mirror,
   objectFit = 'cover',
 }: {
   track: CallVideoTrack['track'];
-  isLocal: boolean;
+  mirror: boolean;
   objectFit?: 'cover' | 'contain';
 }) {
   if (Platform.OS === 'web') {
@@ -644,7 +644,7 @@ function LiveVideoTile({
       videoTrack={track}
       style={styles.videoView}
       objectFit={objectFit}
-      mirror={isLocal}
+      mirror={mirror}
     />
   );
 }
