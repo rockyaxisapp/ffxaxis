@@ -163,6 +163,8 @@ export async function joinCall(
   });
   room.on(lk.RoomEvent.TrackSubscribed, publishVideoTracks);
   room.on(lk.RoomEvent.TrackUnsubscribed, publishVideoTracks);
+  room.on(lk.RoomEvent.TrackPublished, publishVideoTracks);
+  room.on(lk.RoomEvent.TrackUnpublished, publishVideoTracks);
   room.on(lk.RoomEvent.LocalTrackPublished, publishVideoTracks);
   room.on(lk.RoomEvent.LocalTrackUnpublished, publishVideoTracks);
   room.on(lk.RoomEvent.TrackMuted, publishVideoTracks);
@@ -296,17 +298,22 @@ export async function joinCall(
     },
     async stopScreenShare() {
       await runMediaOperation(async () => {
+        const restoreCamera = cameraBeforeShare;
         await localParticipant.setScreenShareEnabled(false);
         screenSharing = false;
         events.onScreenShareChanged?.(false);
         publishVideoTracks();
-        if (cameraBeforeShare) {
+        if (restoreCamera) {
+          const previousCamera = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
+          if (previousCamera) {
+            await localParticipant.unpublishTrack(previousCamera);
+          }
           await localParticipant.setCameraEnabled(true, { facingMode: cameraFacingMode });
           const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
           if (!cameraTrack) {
-            throw new Error('The camera track could not be restored after screen sharing.');
+            cameraBeforeShare = false;
+            throw new Error('The camera track could not be republished after screen sharing.');
           }
-          await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
           cameraEnabled = true;
           publishVideoTracks();
         }
