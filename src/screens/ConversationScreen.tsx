@@ -25,6 +25,8 @@ import {
   requestRecordingPermissionsAsync,
 } from 'expo-audio';
 
+import { ImageViewer, useImageViewer } from '../components/ImageViewer';
+
 import { useAppDialog } from '../components/AppDialog';
 import { useAuth } from '../hooks/useAuth';
 import { ChatBackground } from '../components/ChatBackground';
@@ -96,6 +98,7 @@ function responsiveImageStyle(width?: number, height?: number): { width: number;
 
 export default function ConversationScreen() {
   const { showDialog } = useAppDialog();
+  const viewer = useImageViewer();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { conversationId, title } = route.params;
@@ -103,6 +106,10 @@ export default function ConversationScreen() {
   const myUid = profile?.uid ?? '';
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -153,6 +160,30 @@ export default function ConversationScreen() {
     // No cancelled flag — load() is idempotent and the subscription
     // is managed separately in the realtime listener below.
   }, [load]);
+
+  // Slow safety-net poll (12s) for the rare case the WebSocket drops. Live
+  // updates come from the WebSocket (Render supports WebSockets); this only
+  // catches missed events to avoid relying on polling for delivery.
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const last = messagesRef.current.filter((m) => !m.pending && !m.failed && !m.id.startsWith('temp-')).slice(-1)[0];
+        const res = await fetchMessages(conversationId, { limit: 50, ...(last ? { after: last.id } : {}) });
+        const incoming = res.messages;
+        if (incoming.length === 0) return;
+        setMessages((prev) => {
+          const ids = new Set(prev.map((m) => m.id));
+          const fresh = incoming.filter((m) => !ids.has(m.id));
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+        if (incoming.length > 0) await markChatRead(conversationId).catch(() => undefined);
+      } catch {
+        // best effort — next tick retries
+      }
+    }, 12000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId]);
 
   // Group info (for header menu / calls).
   useEffect(() => {
@@ -712,7 +743,7 @@ export default function ConversationScreen() {
               ) : (
                 <>
                   {item.type === 'image' && item.attachment ? (
-                    <Pressable onPress={() => void Linking.openURL(item.attachment!.url)}>
+                    <Pressable onPress={() => viewer.open(item.attachment!.url, 'Photo')}>
                       <Image
                         source={{ uri: item.attachment.url }}
                         style={[
@@ -874,6 +905,7 @@ export default function ConversationScreen() {
   const typingNames = Object.keys(typingUsers).length;
 
   return (
+    <>
     <ChatBackground>
       <SafeAreaView style={styles.root} edges={['top']}>
         <KeyboardAvoidingView
@@ -987,12 +1019,16 @@ export default function ConversationScreen() {
       ) : (
         <FlatList
           ref={listRef}
-          data={messages}
+          inverted
+          // Inverted list: newest message at the bottom → the chat always opens
+          // at the LAST message (not the first) without relying on scrollToEnd.
+          data={[...messages].reverse()}
           keyExtractor={(m) => m.id}
           renderItem={renderMessage}
           contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
           onScrollBeginDrag={() => setReactionTarget(null)}
-          ListHeaderComponent={
+          ListFooterComponent={
             cursor ? (
               <Pressable onPress={() => void loadOlder()} disabled={loadingMore} style={styles.loadOlder}>
                 {loadingMore ? (
@@ -1004,7 +1040,6 @@ export default function ConversationScreen() {
             ) : undefined
           }
           ListEmptyComponent={<Text style={styles.emptyText}>No messages yet. Say hello 👋</Text>}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
         />
       )}
 
@@ -1107,6 +1142,8 @@ export default function ConversationScreen() {
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ChatBackground>
+    {viewer.modal}
+    </>
   );
 }
 

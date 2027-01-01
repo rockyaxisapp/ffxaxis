@@ -1108,7 +1108,7 @@ export async function sendMessage(
 export async function listMessages(
   userId: string,
   conversationId: string,
-  options: { limit?: number; before?: string } = {},
+  options: { limit?: number; before?: string; after?: string } = {},
 ): Promise<{ messages: ChatMessage[]; nextCursor: string | null }> {
   const { access } = await canAccessConversation(conversationId, userId);
   if (!access) throw new ApiError(403, 'not_a_member', 'You are not a member of this conversation');
@@ -1123,12 +1123,22 @@ export async function listMessages(
     .limit(400)
     .get();
 
-  const allDocs = snapshot.docs.slice().sort((a, b) => {
+  const ascDocs = snapshot.docs.slice().sort((a, b) => {
     const at = toIso(a.data().createdAt) ?? '';
     const bt = toIso(b.data().createdAt) ?? '';
-    return bt.localeCompare(at); // newest first
+    return at.localeCompare(bt); // oldest first
   });
 
+  // `after` → poll for messages newer than the given message id (oldest→newest).
+  if (options.after) {
+    const idx = ascDocs.findIndex((doc) => doc.id === options.after);
+    const newDocs = idx >= 0 ? ascDocs.slice(idx + 1) : ascDocs.slice(-limit);
+    const pageDocs = newDocs.slice(0, limit);
+    const messages = pageDocs.map((doc) => mapMessage(doc.id, doc.data(), userId));
+    return { messages, nextCursor: null };
+  }
+
+  const allDocs = ascDocs.slice().reverse(); // newest first for the normal "before" paging
   let start = 0;
   if (options.before) {
     const idx = allDocs.findIndex((doc) => doc.id === options.before);
@@ -2170,6 +2180,20 @@ export async function createCallSession(
   }
   const member = await getMember(input.conversationId, callerId);
   if (!member) throw new ApiError(403, 'not_a_member', 'You are not a member of this conversation');
+
+  // One call at a time: the caller must not already be in a ringing/active call.
+  {
+    const [existingCaller, existingParticipant] = await Promise.all([
+      firestore().collection(CHAT_COLLECTIONS.callSessions).where('callerId', '==', callerId).get(),
+      firestore().collection(CHAT_COLLECTIONS.callSessions).where('participantIds', 'array-contains', callerId).get(),
+    ]);
+    const busy = [...existingCaller.docs, ...existingParticipant.docs]
+      .map((d) => ({ id: d.id, status: String(d.data().status ?? ''), createdAt: String(d.data().createdAt ? toIso(d.data().createdAt) ?? '' : '') }))
+      .find((c) => (c.status === 'ringing' || c.status === 'active') && (Date.now() - Date.parse(c.createdAt || '0') < 2 * 60 * 60 * 1000));
+    if (busy) {
+      throw new ApiError(409, 'call_in_progress', 'You are already in a call. End it before starting another one.');
+    }
+  }
 
   const convRef = firestore().collection(CHAT_COLLECTIONS.conversations).doc(input.conversationId);
   const conv = await convRef.get();

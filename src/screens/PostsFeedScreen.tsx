@@ -19,6 +19,7 @@ import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { useAppDialog } from '../components/AppDialog';
+import { useImageViewer } from '../components/ImageViewer';
 import { ChatBackground } from '../components/ChatBackground';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { FeedPostCard, ProfileAvatar, type CommentThreadState } from '../components/feed/FeedPostCard';
@@ -69,6 +70,7 @@ export default function PostsFeedScreen() {
   const inTab = (navState?.type ?? '') === 'tab';
   const { profile } = useAuth();
   const { showDialog } = useAppDialog();
+  const imageViewer = useImageViewer();
   const { width: screenWidth } = useWindowDimensions();
   const mediaWidth = Math.max(220, Math.min(screenWidth - 72, 400));
 
@@ -519,6 +521,12 @@ const messageAuthor = async (post: FeedPost) => {
 };
 
 const openMedia = async (url: string) => {
+  // Images open in the in-app viewer instead of the browser; non-images still link.
+  const isImage = /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i.test(url) || /res\.cloudinary\.com\/.*\/image\//i.test(url);
+  if (isImage) {
+    imageViewer.open(url, 'Photo');
+    return;
+  }
   try {
     await Linking.openURL(url);
   } catch (error) {
@@ -535,6 +543,7 @@ const clearFilters = () => {
 const ownName = profile?.realName || profile?.username || 'Your profile';
 
 return (
+  <>
   <ChatBackground>
     <SafeAreaView style={styles.root} edges={['top']}>
       <KeyboardAvoidingView
@@ -817,6 +826,8 @@ return (
       />
     </SafeAreaView>
   </ChatBackground>
+  {imageViewer.modal}
+</>
 );
 }
 

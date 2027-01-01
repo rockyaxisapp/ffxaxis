@@ -146,9 +146,11 @@ chatRouter.get(
   asyncHandler(async (req, res) => {
     const limit = Number(req.query.limit ?? 30);
     const before = typeof req.query.before === 'string' ? req.query.before : undefined;
+    const after = typeof req.query.after === 'string' ? req.query.after : undefined;
     const result = await listMessages(uid(req), req.params.id ?? '', {
       limit: Number.isFinite(limit) ? limit : 30,
       before,
+      after,
     });
     res.json({ ok: true, data: result });
   }),

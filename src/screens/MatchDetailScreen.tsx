@@ -244,6 +244,9 @@ export default function MatchDetailScreen() {
     setCancelling(true);
     try {
       await cancelMatchRegistration(match.id);
+      // Leaving a match must remove it from My Matches immediately (clear cached pages).
+      const { invalidateCachePrefix } = await import('../services/dataCache');
+      await invalidateCachePrefix('mymatches:');
       showToast('You left the match');
       await load(true);
       // Navigate to MyMatches to refresh the my-matches list and remove the cancelled match

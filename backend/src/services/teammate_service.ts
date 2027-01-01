@@ -43,6 +43,8 @@ export interface TeammateRequest {
   requirements: string;
   /** Preferred gender of teammates the author wants to find (optional). */
   preferredGender: string;
+  /** Hidden from the public feed (visible only to the author in "My posts"). */
+  isPrivate: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -96,6 +98,7 @@ function mapTeammateRequest(id: string, data: Record<string, unknown>): Teammate
     aboutMe: String(data.aboutMe ?? ''),
     requirements: String(data.requirements ?? ''),
     preferredGender: String(data.preferredGender ?? 'any'),
+    isPrivate: data.isPrivate === true,
     createdAt: toIso(data.createdAt),
     expiresAt: toIso(data.expiresAt),
   };
@@ -228,6 +231,8 @@ export async function listTeammateRequests(
       db.collection(POST_LIMITS).doc(viewerUid).get(),
     ]);
     let docs = snapshot.docs.slice(0, PAGE_SIZE);
+    // Private teammate posts are never shown in the public feed (only in "My posts").
+    docs = docs.filter((doc) => doc.data().isPrivate !== true);
     // Optional gender preference filter (normalised against creator gender).
     if (gender) {
       const wanted = gender === 'prefer_not_to_say' ? 'prefer not to say' : gender;

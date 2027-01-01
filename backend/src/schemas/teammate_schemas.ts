@@ -16,6 +16,8 @@ export const CreateTeammateRequestSchema = z.object({
   gender: z.enum(TEAMMATE_GENDERS).optional(),
   /** Preferred gender of teammates the author wants to find (optional). */
   preferredGender: z.enum([...TEAMMATE_GENDERS, 'any']).optional(),
+  /** When true, the post is hidden from the public feed (visible only in "My posts"). */
+  isPrivate: z.boolean().optional(),
 }).strict();
 
 export const TeammateFeedQuerySchema = z.object({

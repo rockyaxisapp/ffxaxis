@@ -71,6 +71,9 @@ export default function CallScreen() {
     if (handle) {
       await handle.disconnect().catch(() => undefined);
     }
+    // Also clear the global active-call holder (explicit end/reject).
+    const { endActiveCall } = await import('../services/callController');
+    await endActiveCall();
   }, []);
 
   const leave = useCallback(
@@ -124,6 +127,9 @@ export default function CallScreen() {
           return;
         }
         handleRef.current = handle;
+        // Keep the handle alive across screen unmounts (background call).
+        const { setActiveCall } = await import('../services/callController');
+        setActiveCall(callId, handle);
         setVideoTracks(handle.getVideoTracks());
         setPhase('active');
         if (speakerOn) await handle.setSpeakerEnabled(true).catch(() => undefined);
@@ -142,6 +148,15 @@ export default function CallScreen() {
     const run = async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (!mountedRef.current) return;
+      // Re-attach to an already-active call (the user navigated away and came back).
+      const { getActiveCall } = await import('../services/callController');
+      const existing = getActiveCall();
+      if (existing && existing.callId === callId && existing.handle) {
+        handleRef.current = existing.handle;
+        setVideoTracks(existing.handle.getVideoTracks());
+        setPhase('active');
+        return;
+      }
       if (role === 'caller' && initialToken && initialUrl) {
         await join(initialUrl, initialToken);
       }
@@ -149,7 +164,9 @@ export default function CallScreen() {
     void run();
     return () => {
       mountedRef.current = false;
-      void cleanup();
+      // IMPORTANT: do NOT disconnect here — navigating away (back/home/tabs) must
+      // keep the call running. The call is only ended via the explicit End button
+      // or when the call disconnects remotely; the handle lives in callController.
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -173,6 +190,16 @@ export default function CallScreen() {
       setStatusMessage(err instanceof Error ? err.message : 'Could not accept the call.');
     }
   };
+
+  // Auto-accept when the user tapped the "Accept" action on the incoming-call
+  // notification (opens the app straight into the call).
+  const autoAcceptRef = useRef(false);
+  useEffect(() => {
+    if (!route.params.autoAccept || role !== 'callee' || autoAcceptRef.current) return;
+    autoAcceptRef.current = true;
+    void accept();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const toggleMute = async () => {
     const next = !muted;

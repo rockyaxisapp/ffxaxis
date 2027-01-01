@@ -59,6 +59,8 @@ export interface TeammateRequest {
   aboutMe: string;
   requirements: string;
   preferredGender: string;
+  /** When true, the post is hidden from the public feed. */
+  isPrivate?: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -76,10 +78,12 @@ export interface MyTeammateRequestPage {
 
 export type CreateTeammateRequestInput = Omit<
   TeammateRequest,
-  'id' | 'creator' | 'createdAt' | 'expiresAt' | 'preferredGender'
+  'id' | 'creator' | 'createdAt' | 'expiresAt' | 'preferredGender' | 'isPrivate'
 > & {
   /** Optional: author's own gender (profile gender is used when omitted). */
   gender?: string;
   /** Optional: preferred gender of teammates. */
   preferredGender?: string;
+  /** Optional: hide from public feed. */
+  isPrivate?: boolean;
 };

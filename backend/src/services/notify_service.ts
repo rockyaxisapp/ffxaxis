@@ -75,6 +75,7 @@ export async function pushCallNotification(input: {
             body,
             category: input.kind === 'missed' ? 'missedCalls' : 'calls',
             channel: 'calls',
+            categoryId: input.kind === 'missed' ? undefined : 'incoming_call',
             data: {
               type: input.kind === 'missed' ? 'missed_call' : 'incoming_call',
               callId: input.call.id,

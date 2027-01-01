@@ -70,11 +70,12 @@ export async function fetchChatUser(userId: string): Promise<{ user: ChatUser; p
 
 export async function fetchMessages(
   conversationId: string,
-  options: { limit?: number; before?: string } = {},
+  options: { limit?: number; before?: string; after?: string } = {},
 ): Promise<{ messages: ChatMessage[]; nextCursor: string | null }> {
   const query = new URLSearchParams();
   query.set('limit', String(options.limit ?? 30));
   if (options.before) query.set('before', options.before);
+  if (options.after) query.set('after', options.after);
   return apiRequest<{ messages: ChatMessage[]; nextCursor: string | null }>(
     `/api/chats/conversations/${encodeURIComponent(conversationId)}/messages?${query.toString()}`,
   );

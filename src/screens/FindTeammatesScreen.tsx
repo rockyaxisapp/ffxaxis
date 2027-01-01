@@ -376,6 +376,8 @@ export default function FindTeammatesScreen() {
   const [gender, setGender] = useState<string>('');
   /** Preferred gender of teammates the author wants to find (optional). */
   const [preferredGender, setPreferredGender] = useState<string>('any');
+  /** Hide this request from the public feed (visible only in "My posts"). */
+  const [isPrivate, setIsPrivate] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const feedRequestRef = useRef(0);
@@ -572,6 +574,7 @@ export default function FindTeammatesScreen() {
     // Prefill own gender from the profile when it is set; otherwise let the user pick.
     setGender(normalizeProfileGender(profile?.gender));
     setPreferredGender('any');
+    setIsPrivate(false);
     setFormOpen(true);
   };
 
@@ -584,6 +587,7 @@ export default function FindTeammatesScreen() {
     setRequirements(request.requirements);
     setGender(normalizeProfileGender(request.creator?.gender));
     setPreferredGender(request.preferredGender || 'any');
+    setIsPrivate(request.isPrivate === true);
     setFormOpen(true);
   };
 
@@ -598,6 +602,7 @@ export default function FindTeammatesScreen() {
       requirements: requirements.trim(),
       ...(gender.trim() ? { gender: gender.trim() } : {}),
       preferredGender: preferredGender || 'any',
+      isPrivate,
     };
     try {
       if (editingId) {
@@ -956,6 +961,18 @@ export default function FindTeammatesScreen() {
                     value={preferredGender as never}
                     onChange={setPreferredGender}
                   />
+                  <Pressable
+                    onPress={() => setIsPrivate((v) => !v)}
+                    style={styles.privacyToggle}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isPrivate }}
+                  >
+                    <Ionicons name={isPrivate ? 'checkbox' : 'square-outline'} size={20} color={isPrivate ? colors.primaryBright : colors.textMuted} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.fieldLabel}>Keep private</Text>
+                      <Text style={styles.privacyHint}>Hidden from the public feed — only you can see it in “My posts”.</Text>
+                    </View>
+                  </Pressable>
                   <View style={styles.requirementField}>
                     <View style={styles.requirementLabelRow}>
                       <Text style={styles.fieldLabel}>About me</Text>
@@ -1311,6 +1328,8 @@ const styles = StyleSheet.create({
   formContent: { gap: spacing.lg, paddingBottom: spacing.md },
   choiceGroup: { gap: spacing.sm },
   fieldLabel: { color: colors.text, fontSize: typography.small.fontSize, fontWeight: '700' },
+  privacyToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, paddingVertical: spacing.xs },
+  privacyHint: { color: colors.textMuted, fontSize: typography.tiny.fontSize, marginTop: 2 },
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   choice: {
     minHeight: 38,

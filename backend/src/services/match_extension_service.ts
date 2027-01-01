@@ -716,8 +716,10 @@ export async function listMyMatchesForUser(uid: string, query: { tab?: string; c
     // Tab filter
     const tab = query.tab ?? 'all';
     const regStatus = reg.status;
+    const isCancelled = regStatus === 'cancelled' || regStatus === 'rejected' || regStatus === 'disqualified';
     if (tab === 'all') {
-      // all
+      // Leaving a match removes it from My Matches (cancelled entries show only in the 'cancelled' tab).
+      if (isCancelled) continue;
     } else if (tab === 'upcoming') {
       if (regStatus !== 'confirmed') continue;
       if (!(match.status === 'active' && matchStartsAt(match) >= now)) continue;

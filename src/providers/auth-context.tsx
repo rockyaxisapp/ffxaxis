@@ -157,6 +157,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const str = (key: string) => (typeof data[key] === 'string' ? String(data[key]) : '');
       // Invalid/expired actions simply do nothing (no match/announcement data).
       if (type === 'incoming_call' && str('callId')) {
+        const actionId = String(response?.actionIdentifier ?? '');
+        // Notification action buttons (Accept / Decline).
+        if (actionId === 'decline_call') {
+          void import('../services/chatService').then((svc) => svc.callAction(str('callId'), 'reject')).catch(() => undefined);
+          return;
+        }
         navigateToIncomingCall({
           callId: str('callId'),
           kind: str('callKind') === 'video' ? 'video' : 'voice',
@@ -164,6 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           conversationId: str('conversationId'),
           role: 'callee',
           peerName: str('callerName') || 'FFx Axis user',
+          autoAccept: actionId === 'accept_call',
         });
         return;
       }
@@ -212,10 +219,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // matter which tab/screen is focused when a call arrives.
   useEffect(() => {
     if (!sessionUid) return;
-    const unsubscribe = chatRealtime.addListener((event: RealtimeEvent) => {
-      if (event.type !== 'call' || event.event !== 'ringing') return;
-      const call = event.call as CallSession;
+    const handledRef = new Set<string>();
+
+    const routeCall = (call: CallSession) => {
       if (!call || call.callerId === sessionUid) return;
+      if (handledRef.has(call.id)) return;
+      handledRef.add(call.id);
       navigateToIncomingCall({
         callId: call.id,
         kind: call.kind,
@@ -224,8 +233,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role: 'callee',
         peerName: call.callerName ?? 'FFx Axis user',
       });
+    };
+
+    const unsubscribe = chatRealtime.addListener((event: RealtimeEvent) => {
+      if (event.type !== 'call' || event.event !== 'ringing') return;
+      routeCall(event.call as CallSession);
     });
-    return unsubscribe;
+
+    // Slow safety-net poll for incoming ringing calls (live delivery is via the
+    // WebSocket, which Render supports). This only catches a missed ringing event.
+    const poll = setInterval(() => {
+      import('../services/chatService')
+        .then((svc) => svc.fetchCallHistory())
+        .then((calls) => {
+          const ringing = calls.find((c) => c.status === 'ringing' && c.callerId !== sessionUid);
+          if (ringing) routeCall(ringing);
+        })
+        .catch(() => undefined);
+    }, 15000);
+
+    return () => {
+      clearInterval(poll);
+      unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionUid]);
 
   // App-wide match notification listener: a match notification opens the

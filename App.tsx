@@ -16,6 +16,7 @@ import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppDialogProvider } from './src/components/AppDialog';
 import { TopNoticeBubble } from './src/components/TopNoticeBubble';
 import { AppUpdateGate } from './src/components/AppUpdateGate';
+import { InCallBanner } from './src/components/InCallBanner';
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -46,6 +47,7 @@ export default function App() {
           <RootNavigator />
           <TopNoticeBubble />
           <AppUpdateGate />
+          <InCallBanner />
         </AppDialogProvider>
       </AuthProvider>
     </SafeAreaProvider>

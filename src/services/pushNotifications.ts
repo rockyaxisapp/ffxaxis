@@ -23,6 +23,12 @@ export function configureNotificationHandler(): void {
       shouldSetBadge: false,
     }),
   });
+  // Incoming call notification category: Accept / Decline actions shown in the
+  // system notification (works when the app is backgrounded or closed).
+  Notifications.setNotificationCategoryAsync('incoming_call', [
+    { identifier: 'accept_call', buttonTitle: 'Accept', options: { opensAppToForeground: true } },
+    { identifier: 'decline_call', buttonTitle: 'Decline', options: { opensAppToForeground: false } },
+  ]).catch(() => undefined);
 }
 
 /**

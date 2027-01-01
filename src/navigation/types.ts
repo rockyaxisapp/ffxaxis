@@ -82,5 +82,7 @@ export type MainStackParamList = {
     token?: string;
     url?: string;
     peerName?: string;
+    /** Set when the user tapped the "Accept" action on the incoming-call notification. */
+    autoAccept?: boolean;
   };
 };

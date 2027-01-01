@@ -238,6 +238,8 @@ export async function sendPushToUser(
     customKey?: string;
     data?: Record<string, string>;
     channel?: 'community' | 'matches' | 'chats' | 'calls';
+    /** Expo notification category id (e.g. 'incoming_call' for Accept/Decline actions). */
+    categoryId?: string;
   },
 ): Promise<{ sent: boolean; tokens: number }> {
   try {
@@ -248,7 +250,11 @@ export async function sendPushToUser(
     const tokens = Array.isArray(tokensRaw) ? tokensRaw.filter((t): t is string => typeof t === 'string' && t.length > 0) : [];
     if (tokens.length === 0) return { sent: false, tokens: 0 };
 
-    const data: Record<string, string> = { category: input.category, ...(input.data ?? {}) };
+    const data: Record<string, string> = {
+      category: input.category,
+      ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+      ...(input.data ?? {}),
+    };
     const response = await getMessaging().sendEachForMulticast({
       tokens,
       notification: { title: input.title, body: input.body },

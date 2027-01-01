@@ -158,7 +158,12 @@ export async function joinCall(
     events.onDisconnected?.(typeof reason === 'string' ? reason : 'disconnected');
   });
 
-  await room.connect(resolveLiveKitUrl(options.url), options.token);
+  await Promise.race([
+    room.connect(resolveLiveKitUrl(options.url), options.token),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Could not connect to the call server. Check your connection and try again.')), 20_000),
+    ),
+  ]);
   events.onParticipants(room.remoteParticipants.size + 1);
 
   const localParticipant = room.localParticipant;
