@@ -1,0 +1,45 @@
+# FFx Axis backend — Render Blueprint (repo root).
+# `rootDir: backend` makes Render run install/build/start INSIDE the backend
+# folder (so `dist/index.js` is produced at backend/dist/index.js).
+services:
+  - type: web
+    name: ffx-axis-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: FIREBASE_PROJECT_ID
+        value: rockyaxisapp-ff
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false # paste the service-account JSON (single line) in the Render dashboard
+      - key: FIREBASE_WEB_API_KEY
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: REDIS_URL
+        sync: false # optional — backend falls back to in-memory cache if unset
+      - key: SUPER_ADMIN_EMAILS
+        sync: false
+      - key: PRIMARY_SUPER_ADMIN
+        sync: false
