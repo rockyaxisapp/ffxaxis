@@ -390,7 +390,11 @@ export default function CallScreen() {
     return (
       <View style={styles.pipRoot}>
         {pipVideoTrack ? (
-          <LiveVideoTile track={pipVideoTrack.track} isLocal={pipVideoTrack.isLocal} />
+          <LiveVideoTile
+            track={pipVideoTrack.track}
+            isLocal={pipVideoTrack.isLocal}
+            objectFit={pipVideoTrack.source === 'screen_share' ? 'contain' : 'cover'}
+          />
         ) : (
           <View style={styles.pipFallback}>
             <Ionicons name="videocam" size={28} color={colors.white} />
@@ -490,7 +494,11 @@ export default function CallScreen() {
                     key={`${item.participantId}:${item.source}`}
                     style={[styles.videoTile, isGallery && styles.videoTileGallery]}
                   >
-                    <LiveVideoTile track={item.track} isLocal={item.isLocal} />
+                    <LiveVideoTile
+                      track={item.track}
+                      isLocal={item.isLocal}
+                      objectFit={item.source === 'screen_share' ? 'contain' : 'cover'}
+                    />
                     <View style={styles.videoNamePill}>
                       <Text style={styles.videoName} numberOfLines={1}>
                         {item.isLocal ? 'You' : item.participantName}
@@ -612,9 +620,11 @@ function ControlButton({
 function LiveVideoTile({
   track,
   isLocal,
+  objectFit = 'cover',
 }: {
   track: CallVideoTrack['track'];
   isLocal: boolean;
+  objectFit?: 'cover' | 'contain';
 }) {
   if (Platform.OS === 'web') {
     return (
@@ -630,9 +640,10 @@ function LiveVideoTile({
   const { VideoView } = require('@livekit/react-native') as typeof import('@livekit/react-native');
   return (
     <VideoView
+      key={track.mediaStreamTrack.id}
       videoTrack={track}
       style={styles.videoView}
-      objectFit="cover"
+      objectFit={objectFit}
       mirror={isLocal}
     />
   );

@@ -17,7 +17,6 @@ import { AppDialogProvider } from './src/components/AppDialog';
 import { TopNoticeBubble } from './src/components/TopNoticeBubble';
 import { AppUpdateGate } from './src/components/AppUpdateGate';
 import { InCallBanner } from './src/components/InCallBanner';
-import { InAppChatNotification } from './src/components/InAppChatNotification';
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -49,7 +48,6 @@ export default function App() {
           <TopNoticeBubble />
           <AppUpdateGate />
           <InCallBanner />
-          <InAppChatNotification />
         </AppDialogProvider>
       </AuthProvider>
     </SafeAreaProvider>

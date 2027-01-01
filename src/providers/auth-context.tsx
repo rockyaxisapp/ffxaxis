@@ -32,7 +32,8 @@ import {
   updateStoredUser,
 } from '../services/apiClient';
 import { friendlyAuthError } from '../utils/errors';
-import { configureNotificationHandler, registerForPushNotifications } from '../services/pushNotifications';
+import { registerForPushNotifications } from '../services/pushNotifications';
+import { executeSystemNotificationAction } from '../services/notificationActions';
 import * as Notifications from 'expo-notifications';
 import { registerChatPushToken } from '../services/chatService';
 import { chatRealtime, type RealtimeEvent } from '../services/chatRealtime';
@@ -134,10 +135,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Register for community push notifications once a session exists.
   useEffect(() => {
     if (!sessionUid) return;
-    configureNotificationHandler();
     void registerForPushNotifications().then((token) => {
       if (token) void registerChatPushToken(token).catch(() => undefined);
-    });
+    }).catch((error: unknown) => console.warn('[push] setup failed:', error));
     // Keep the real-time chat socket connected so incoming calls/messages reach
     // the app even when the Chats tab is not focused.
     chatRealtime.connect();
@@ -150,22 +150,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Works for taps while the app is running and for the cold-start launch tap.
   useEffect(() => {
     if (!sessionUid) return;
-    let handled = false;
+    const handledResponses = new Set<string>();
 
     const route = (response: Notifications.NotificationResponse | null | undefined) => {
+      if (!response) return;
+      const responseKey = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+      if (handledResponses.has(responseKey)) return;
+      handledResponses.add(responseKey);
       const data = (response?.notification.request.content.data ?? {}) as Record<string, unknown>;
       const type = String(data.type ?? '');
       const actionId = String(response?.actionIdentifier ?? '');
       const str = (key: string) => (typeof data[key] === 'string' ? String(data[key]) : '');
+      if (['decline_call', 'reply_message', 'react_like', 'react_love', 'like_message'].includes(actionId)) {
+        if (AppState.currentState === 'active') {
+          void executeSystemNotificationAction(
+            actionId,
+            data,
+            response.userText,
+          ).catch((error: unknown) => console.warn('[push] foreground notification action failed:', error));
+        }
+        return;
+      }
       // Invalid/expired actions simply do nothing (no match/announcement data).
       if (type === 'incoming_call' && str('callId')) {
         // Notification action buttons (Accept / Decline).
-        if (actionId === 'decline_call') {
-          if (AppState.currentState === 'active') {
-            void import('../services/chatService').then((svc) => svc.callAction(str('callId'), 'reject')).catch(() => undefined);
-          }
-          return;
-        }
         navigateToIncomingCall({
           callId: str('callId'),
           kind: str('callKind') === 'video' ? 'video' : 'voice',
@@ -179,7 +187,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       if ((type === 'chat_message' || type === 'missed_call') && str('conversationId')) {
-        if (actionId === 'reply_message' || actionId === 'like_message') return;
         navigateToConversation({
           conversationId: str('conversationId'),
           title: str('groupName') || str('senderName') || 'Chat',
@@ -209,11 +216,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Handle the tap that launched the app from a cold start (once).
     Notifications.getLastNotificationResponseAsync()
       .then((response) => {
-        if (!handled && response) {
-          handled = true;
-          // Delay slightly so the navigation tree is mounted.
-          setTimeout(() => route(response), 400);
-        }
+        if (response) route(response);
       })
       .catch(() => undefined);
 
@@ -290,7 +293,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribe();
       notificationSubscription.remove();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionUid]);
 
   // App-wide match notification listener: a match notification opens the

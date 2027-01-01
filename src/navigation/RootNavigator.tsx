@@ -52,7 +52,7 @@ import MatchResultScreen from '../screens/MatchResultScreen';
 import LegalScreen from '../screens/LegalScreen';
 import { ToastProvider } from '../components/esports/Toast';
 import { navigationTheme } from './navigationTheme';
-import { navigationRef } from './navigationRef';
+import { flushPendingNavigation, navigationRef } from './navigationRef';
 import type { MainStackParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -329,6 +329,7 @@ export function RootNavigator() {
   };
 
   const onReady = () => {
+    flushPendingNavigation();
     if (navStateRef.current) {
       AsyncStorage.setItem(NAV_STATE_KEY, JSON.stringify(navStateRef.current)).catch(
         () => undefined,

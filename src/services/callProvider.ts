@@ -97,6 +97,13 @@ export async function joinCall(
   let cameraEnabled = options.kind === 'video' || options.startCameraOn;
   let cameraBeforeShare = false;
   let cameraFacingMode: 'user' | 'environment' = 'user';
+  let mediaOperation: Promise<void> = Promise.resolve();
+
+  const runMediaOperation = (operation: () => Promise<void>): Promise<void> => {
+    const result = mediaOperation.then(operation, operation);
+    mediaOperation = result.then(() => undefined, () => undefined);
+    return result;
+  };
 
   const getVideoTracks = (): CallVideoTrack[] => {
     const participants = [
@@ -115,7 +122,7 @@ export async function joinCall(
     return participants.flatMap(({ participant, isLocal, publications }) =>
       publications.flatMap((publication) => {
         const track = publication.videoTrack;
-        if (!track || (publication.source !== lk.Track.Source.Camera &&
+        if (!track || track.isMuted || (publication.source !== lk.Track.Source.Camera &&
           publication.source !== lk.Track.Source.ScreenShare)) {
           return [];
         }
@@ -205,14 +212,12 @@ export async function joinCall(
       await localParticipant.setMicrophoneEnabled(enabled);
     },
     async setCameraEnabled(enabled) {
-      await localParticipant.setCameraEnabled(enabled);
-      if (enabled && !cameraEnabled) {
-        const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
-        if (cameraTrack) await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
-      }
-      cameraEnabled = enabled;
-      if (screenSharing) cameraBeforeShare = enabled;
-      publishVideoTracks();
+      await runMediaOperation(async () => {
+        await localParticipant.setCameraEnabled(enabled, { facingMode: cameraFacingMode });
+        cameraEnabled = enabled;
+        if (screenSharing) cameraBeforeShare = enabled;
+        publishVideoTracks();
+      });
     },
     async setSpeakerEnabled(enabled) {
       if (Platform.OS === 'ios') {
@@ -234,56 +239,81 @@ export async function joinCall(
       await livekitRn.AudioSession.selectAudioOutput(preferred);
     },
     async switchCamera() {
-      const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
-      if (!cameraTrack) {
-        throw new Error('Camera switching is not supported on this device.');
-      }
-      const nextFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
-      await cameraTrack.restartTrack({ facingMode: nextFacingMode });
-      cameraFacingMode = nextFacingMode;
-      publishVideoTracks();
+      await runMediaOperation(async () => {
+        const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
+        if (!cameraTrack) {
+          throw new Error('Camera switching is not supported on this device.');
+        }
+        const previousFacingMode = cameraFacingMode;
+        const nextFacingMode = previousFacingMode === 'user' ? 'environment' : 'user';
+        try {
+          await cameraTrack.restartTrack({ facingMode: nextFacingMode });
+          cameraFacingMode = nextFacingMode;
+        } catch (switchError) {
+          try {
+            await cameraTrack.restartTrack({ facingMode: previousFacingMode });
+          } catch (restoreError) {
+            const restoreMessage = restoreError instanceof Error ? restoreError.message : String(restoreError);
+            throw new Error(`Camera switch failed and the previous camera could not be restored: ${restoreMessage}`);
+          }
+          throw switchError;
+        } finally {
+          publishVideoTracks();
+        }
+      });
     },
     async startScreenShare() {
-      // LiveKit RN exposes the Android MediaProjection screen-capture flow through
-      // navigator.mediaDevices.getDisplayMedia (registered by registerGlobals).
-      const devices = (globalThis as { navigator?: { mediaDevices?: { getDisplayMedia?: unknown } } }).navigator
-        ?.mediaDevices;
-      if (!devices || typeof devices.getDisplayMedia !== 'function') {
-        throw new Error('Screen sharing is not supported on this device build.');
-      }
-      const wasCameraOn = cameraEnabled;
-      await localParticipant.setScreenShareEnabled(true);
-      screenSharing = true;
-      cameraBeforeShare = wasCameraOn;
-      events.onScreenShareChanged?.(true);
-      publishVideoTracks();
+      await runMediaOperation(async () => {
+        if (screenSharing) return;
+        // LiveKit RN exposes Android MediaProjection through getDisplayMedia.
+        const devices = (globalThis as { navigator?: { mediaDevices?: { getDisplayMedia?: unknown } } }).navigator
+          ?.mediaDevices;
+        if (!devices || typeof devices.getDisplayMedia !== 'function') {
+          throw new Error('Screen sharing is not supported on this device build.');
+        }
+        const wasCameraOn = cameraEnabled;
+        await localParticipant.setScreenShareEnabled(true);
+        screenSharing = true;
+        cameraBeforeShare = wasCameraOn;
+        events.onScreenShareChanged?.(true);
+        publishVideoTracks();
+      });
     },
     async stopScreenShare() {
-      await localParticipant.setScreenShareEnabled(false);
-      screenSharing = false;
-      events.onScreenShareChanged?.(false);
-      publishVideoTracks();
-      // On Android, enabling screen share pauses/replaces the camera track. After
-      // stopping, restore the camera if it was on before sharing so the call
-      // continues with video instead of leaving the camera broken.
-      if (cameraBeforeShare) {
-        await localParticipant.setCameraEnabled(true, { facingMode: cameraFacingMode });
-        const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
-        if (cameraTrack) await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
-        cameraEnabled = true;
+      await runMediaOperation(async () => {
+        await localParticipant.setScreenShareEnabled(false);
+        screenSharing = false;
+        events.onScreenShareChanged?.(false);
         publishVideoTracks();
-      }
-      cameraBeforeShare = false;
+        if (cameraBeforeShare) {
+          await localParticipant.setCameraEnabled(true, { facingMode: cameraFacingMode });
+          const cameraTrack = localParticipant.getTrackPublication(lk.Track.Source.Camera)?.videoTrack;
+          if (!cameraTrack) {
+            throw new Error('The camera track could not be restored after screen sharing.');
+          }
+          if (
+            cameraTrack.mediaStreamTrack.readyState !== 'live' ||
+            cameraTrack.mediaStreamTrack.muted
+          ) {
+            await cameraTrack.restartTrack({ facingMode: cameraFacingMode });
+          }
+          cameraEnabled = true;
+          publishVideoTracks();
+        }
+        cameraBeforeShare = false;
+      });
     },
     isScreenSharing: () => screenSharing,
     getVideoTracks,
     async disconnect() {
-      try {
-        if (screenSharing) await localParticipant.setScreenShareEnabled(false).catch(() => undefined);
-      } finally {
-        await room.disconnect();
-        await livekitRn.AudioSession.stopAudioSession?.().catch(() => undefined);
-      }
+      await runMediaOperation(async () => {
+        try {
+          if (screenSharing) await localParticipant.setScreenShareEnabled(false).catch(() => undefined);
+        } finally {
+          await room.disconnect();
+          await livekitRn.AudioSession.stopAudioSession?.().catch(() => undefined);
+        }
+      });
     },
   };
 
