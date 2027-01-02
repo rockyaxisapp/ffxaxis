@@ -38,6 +38,7 @@ export default function CreatorMatchManageScreen() {
   const [winnerTitle, setWinnerTitle] = useState('');
   const [winnerDescription, setWinnerDescription] = useState('');
   const [winnerImage, setWinnerImage] = useState('');
+  const [winnerTeamId, setWinnerTeamId] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -82,10 +83,13 @@ export default function CreatorMatchManageScreen() {
     if (!winnerTitle.trim()) { showToast('Enter a winner title', 'alert-circle'); return; }
     setBusy('result');
     try {
-      // Custom winner (no team id): use a synthetic winner with custom title.
+      // Winner: a team (Duo/Squad) if a team id was entered, else a custom/solo winner.
+      const winner = winnerTeamId.trim()
+        ? { teamId: winnerTeamId.trim(), title: winnerTitle.trim(), description: winnerDescription.trim(), customTeamImage: winnerImage.trim() }
+        : { winnerName: winnerTitle.trim(), title: 'Champion', customTeamName: winnerTitle.trim(), description: winnerDescription.trim(), customTeamImage: winnerImage.trim() };
       await publishCreatorMatchResult(matchId, {
-        winner: null,
-        notes: `${winnerTitle.trim()}\n${winnerDescription.trim()}`.trim(),
+        winner,
+        notes: winnerDescription.trim(),
         media: winnerImage.trim() ? [{ url: winnerImage.trim(), kind: 'image', caption: winnerTitle.trim() }] : [],
       });
       showToast('Result published', 'checkmark-circle');
@@ -122,7 +126,8 @@ export default function CreatorMatchManageScreen() {
         {canComplete ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Publish result & mark Successful</Text>
-            <TextInput style={styles.input} placeholder="Winner title" placeholderTextColor={colors.textFaint} value={winnerTitle} onChangeText={setWinnerTitle} />
+            <TextInput style={styles.input} placeholder="Winner title (e.g. Champion / team name)" placeholderTextColor={colors.textFaint} value={winnerTitle} onChangeText={setWinnerTitle} />
+            <TextInput style={styles.input} placeholder="Winning team ID (Duo/Squad — optional for Solo)" placeholderTextColor={colors.textFaint} value={winnerTeamId} onChangeText={setWinnerTeamId} />
             <TextInput style={[styles.input, { height: 80 }]} multiline placeholder="Description" placeholderTextColor={colors.textFaint} value={winnerDescription} onChangeText={setWinnerDescription} />
             <TextInput style={styles.input} placeholder="Winner image URL (optional)" placeholderTextColor={colors.textFaint} value={winnerImage} onChangeText={setWinnerImage} />
             <Pressable style={[styles.btn, styles.btnPrimary, busy === 'result' && { opacity: 0.5 }]} disabled={busy === 'result'} onPress={() => void publishResult()}>

@@ -137,7 +137,7 @@ creatorMatchRouter.put(
     const { CredentialsSchema } = await import('../schemas/match_schemas.js');
     const input = CredentialsSchema.parse(req.body ?? {});
     const reg = await import('../services/match_registration_service.js');
-    const status = await reg.adminSetCredentials({ uid: req.session!.sub, role: 'admin' }, String(req.params.id), input);
+    const status = await reg.adminSetCredentials({ uid: req.session!.sub, role: 'user' }, String(req.params.id), input);
     res.json({ ok: true, data: { status } });
   }),
 );
@@ -148,7 +148,7 @@ creatorMatchRouter.post(
   asyncHandler(async (req, res) => {
     await assertCreatorOwnsMatch({ uid: req.session!.sub, role: req.session!.role }, String(req.params.id));
     const reg = await import('../services/match_registration_service.js');
-    const status = await reg.adminReleaseCredentials({ uid: req.session!.sub, role: 'admin' }, String(req.params.id), String((req.body ?? {}).reason ?? ''));
+    const status = await reg.adminReleaseCredentials({ uid: req.session!.sub, role: 'user' }, String(req.params.id), String((req.body ?? {}).reason ?? ''));
     res.json({ ok: true, data: { status } });
   }),
 );

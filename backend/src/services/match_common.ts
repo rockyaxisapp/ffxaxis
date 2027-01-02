@@ -113,6 +113,26 @@ export function assertAdmin(actor: MatchActor): void {
   if (actor.role !== 'admin') throw new ApiError(403, 'forbidden', 'Admin access required');
 }
 
+/**
+ * Allows an ADMIN or the CREATOR who owns this match (creator matches only).
+ * Creators manage their own creator matches — they are never allowed to manage
+ * admin-created matches, and admins retain full moderation.
+ */
+export function assertAdminOrOwner(actor: MatchActor, matchData: { ownerUid?: unknown; createdByUid?: unknown; classification?: unknown }): void {
+  if (actor.role === 'admin') return;
+  const owner = typeof matchData.ownerUid === 'string' ? matchData.ownerUid : typeof matchData.createdByUid === 'string' ? matchData.createdByUid : '';
+  const isCreatorMatch = matchData.classification === 'creator';
+  if (isCreatorMatch && owner && owner === actor.uid) return;
+  throw new ApiError(403, 'forbidden', isCreatorMatch ? 'You can only manage matches you created.' : 'Admin access required');
+}
+
+/** True when the actor is an admin or the owner of a creator match. */
+export function isAdminOrOwner(actor: MatchActor, matchData: { ownerUid?: unknown; createdByUid?: unknown; classification?: unknown }): boolean {
+  if (actor.role === 'admin') return true;
+  const owner = typeof matchData.ownerUid === 'string' ? matchData.ownerUid : typeof matchData.createdByUid === 'string' ? matchData.createdByUid : '';
+  return matchData.classification === 'creator' && Boolean(owner) && owner === actor.uid;
+}
+
 export async function writeMatchAudit(
   actor: MatchActor,
   action: string,

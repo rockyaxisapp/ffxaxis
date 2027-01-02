@@ -437,6 +437,7 @@ export interface MatchSettingsData {
   defaultSquadSize: number;
   defaultDisputeHours: number;
   matchAutoExpireHours: number;
+  ongoingMaxHours: number;
   registrationAutoCloseAtStart: boolean;
   credentialSecretHint: string;
   reminderLeadMinutes: number;

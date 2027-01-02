@@ -25,13 +25,13 @@ const TEAM_LABELS: Record<string, string> = { solo: 'Solo', duo: 'Duo', squad: '
 export function matchStatusLabel(status: MatchSummary['status']): string {
   switch (status) {
     case 'active':
-      return 'ACTIVE';
+      return 'UPCOMING';
     case 'playing':
-      return 'LIVE';
+      return 'ONGOING';
     case 'expired':
       return 'EXPIRED';
     case 'success':
-      return 'SUCCESS';
+      return 'SUCCESSFUL';
     case 'cancelled':
       return 'CANCELLED';
     default:

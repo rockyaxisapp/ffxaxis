@@ -6,6 +6,7 @@ import { sendCommunityNotification } from './community_notifications.js';
 import { getPublicPlayerProfile } from './player_search.js';
 import {
   MATCH,
+  assertAdminOrOwner,
   db,
   decodeCursor,
   encodeCursor,
@@ -164,6 +165,7 @@ export async function adminGetResult(matchId: string): Promise<MatchResultView |
 export async function adminSaveResult(actor: MatchActor, matchId: string, input: MatchResultInput): Promise<MatchResultView> {
   const match = await getMatchView(matchId);
   if (!match) throw new ApiError(404, 'match_not_found', 'Match not found');
+  assertAdminOrOwner(actor, match as unknown as { ownerUid?: unknown; createdByUid?: unknown; classification?: unknown });
   const ref = db().collection(MATCH.results).doc(matchId);
   const existing = await ref.get();
   const prev = existing.exists ? mapResult(matchId, existing.data() ?? {}) : null;
@@ -172,20 +174,37 @@ export async function adminSaveResult(actor: MatchActor, matchId: string, input:
   }
   let winner: WinnerDetailView | null = null;
   if (input.winner) {
-    const display = await teamDisplay(input.winner.teamId);
-    if (!display) throw new ApiError(404, 'winner_team_not_found', 'The selected winning team was not found in the Team System.');
-    winner = {
-      teamId: input.winner.teamId,
-      teamIdCode: display.teamIdCode,
-      title: input.winner.title || 'Champion',
-      teamName: input.winner.customTeamName || display.teamName,
-      teamImage: input.winner.customTeamImage || display.teamImage,
-      leaderName: input.winner.customLeaderName || display.leaderName,
-      leaderImage: display.leaderImage,
-      description: input.winner.description,
-      verified: false,
-      publishedAt: null,
-    };
+    if (input.winner.teamId) {
+      const display = await teamDisplay(input.winner.teamId);
+      if (!display) throw new ApiError(404, 'winner_team_not_found', 'The selected winning team was not found in the Team System.');
+      winner = {
+        teamId: input.winner.teamId,
+        teamIdCode: display.teamIdCode,
+        title: input.winner.title || 'Champion',
+        teamName: input.winner.customTeamName || display.teamName,
+        teamImage: input.winner.customTeamImage || display.teamImage,
+        leaderName: input.winner.customLeaderName || display.leaderName,
+        leaderImage: display.leaderImage,
+        description: input.winner.description,
+        verified: false,
+        publishedAt: null,
+      };
+    } else if (input.winner.winnerUid || input.winner.winnerName || input.winner.customTeamName) {
+      // Solo / individual winner (no team): use the provided name/uid + optional custom image.
+      const name = input.winner.winnerName || input.winner.customTeamName || 'Winner';
+      winner = {
+        teamId: '',
+        teamIdCode: '',
+        title: input.winner.title || 'Champion',
+        teamName: name,
+        teamImage: input.winner.customTeamImage || '',
+        leaderName: name,
+        leaderImage: '',
+        description: input.winner.description,
+        verified: false,
+        publishedAt: null,
+      } as WinnerDetailView;
+    }
   }
   const runnerUp = input.runnerUpTeamId ? await teamDisplay(input.runnerUpTeamId).then((d) => (d ? { teamId: input.runnerUpTeamId, ...d } : null)) : null;
   const thirdPlace = input.thirdPlaceTeamId ? await teamDisplay(input.thirdPlaceTeamId).then((d) => (d ? { teamId: input.thirdPlaceTeamId, ...d } : null)) : null;
@@ -227,6 +246,7 @@ export async function adminSetResultStatus(
   const now = FieldValue.serverTimestamp();
   const match = await getMatchView(matchId);
   if (!match) throw new ApiError(404, 'match_not_found', 'Match not found');
+  assertAdminOrOwner(actor, match as unknown as { ownerUid?: unknown; createdByUid?: unknown; classification?: unknown });
 
   if (action === 'verify') {
     if (!prev.winner) throw new ApiError(400, 'winner_required', 'Select a winning team first');

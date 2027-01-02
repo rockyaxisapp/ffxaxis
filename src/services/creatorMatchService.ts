@@ -78,7 +78,16 @@ export async function fetchCreatorMatchRegistrations(id: string): Promise<unknow
 export async function publishCreatorMatchResult(
   id: string,
   input: {
-    winner?: { teamId: string; title?: string; customTeamName?: string; customLeaderName?: string; customTeamImage?: string; description?: string } | null;
+    winner?: {
+      teamId?: string;
+      winnerUid?: string;
+      winnerName?: string;
+      title?: string;
+      customTeamName?: string;
+      customLeaderName?: string;
+      customTeamImage?: string;
+      description?: string;
+    } | null;
     notes?: string;
     media?: { url: string; kind: 'image' | 'video'; caption?: string }[];
   },

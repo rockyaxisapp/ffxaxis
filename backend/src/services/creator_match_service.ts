@@ -225,12 +225,12 @@ async function displayName(uid: string): Promise<string> {
   return String(d.username || d.realName || 'Player');
 }
 
-/** Internal: call createMatch bypassing assertAdmin (creator flow). */
+/** Internal: call createMatch as the REAL creator (non-admin) — createMatch now allows a creator
+ *  to create ONLY creator matches (classification forced to 'creator'). */
 async function createMatchAsSystem(creatorUid: string, input: Record<string, unknown>): Promise<MatchView> {
   const mod = await import('./match_service.js');
-  // We pass an actor that satisfies assertAdmin; ownership is stamped after.
-  const adminActor: MatchActor = { uid: creatorUid, email: '', role: 'admin' };
-  const created = await mod.createMatch(adminActor, input as unknown as CreateMatchInput);
+  const creatorActor: MatchActor = { uid: creatorUid, email: '', role: 'user' };
+  const created = await mod.createMatch(creatorActor, { ...input, classification: 'creator' } as unknown as CreateMatchInput);
   return created;
 }
 
@@ -267,7 +267,7 @@ export async function updateCreatorMatch(creatorUid: string, matchId: string, in
   if (Object.keys(patch).length === 0) {
     return (await getMatchView(matchId))!;
   }
-  const match = await updateMatch({ uid: creatorUid, role: 'admin' }, matchId, patch as never);
+  const match = await updateMatch({ uid: creatorUid, role: 'user' }, matchId, patch as never);
   return match;
 }
 
@@ -289,15 +289,15 @@ export async function setCreatorMatchStatus(creatorUid: string, matchId: string,
     if (startsAt !== null && Date.now() >= startsAt) {
       throw new ApiError(409, 'start_passed', 'The match has started — it can no longer be cancelled.');
     }
-    return setMatchStatus({ uid: creatorUid, role: 'admin' }, matchId, 'cancelled', reason);
+    return setMatchStatus({ uid: creatorUid, role: 'user' }, matchId, 'cancelled', reason);
   }
   if (status === 'success') {
     if (current === 'cancelled') throw new ApiError(409, 'cancelled_final', 'A cancelled match cannot be completed.');
     // Both Ongoing (playing) and Expired can be finalised Successful.
-    return setMatchStatus({ uid: creatorUid, role: 'admin' }, matchId, 'success', reason);
+    return setMatchStatus({ uid: creatorUid, role: 'user' }, matchId, 'success', reason);
   }
   // archive
-  return setMatchStatus({ uid: creatorUid, role: 'admin' }, matchId, 'archived', reason);
+  return setMatchStatus({ uid: creatorUid, role: 'user' }, matchId, 'archived', reason);
 }
 
 /** Creator publishes a result (winner team or custom title/description/image). */
@@ -307,7 +307,7 @@ export async function publishCreatorResult(
   input: MatchResultInput,
 ): Promise<unknown> {
   await assertCreatorOwnsMatch({ uid: creatorUid }, matchId);
-  const actor: MatchActor = { uid: creatorUid, role: 'admin' };
+  const actor: MatchActor = { uid: creatorUid, role: 'user' };
   await adminSaveResult(actor, matchId, input);
   return adminSetResultStatus(actor, matchId, 'publish', 'Published by creator');
 }

@@ -384,7 +384,10 @@ export type ResultStatus = z.infer<typeof ResultStatusSchema>;
 
 export const WinnerInputSchema = z
   .object({
-    teamId: z.string().trim().min(1).max(128),
+    teamId: z.string().trim().max(128).default(''),
+    /** Solo match winner: the winning individual's uid + display name. */
+    winnerUid: z.string().trim().max(128).optional(),
+    winnerName: z.string().trim().max(80).optional(),
     title: z.string().trim().max(60).default('Champion'),
     customTeamName: z.string().trim().max(60).default(''),
     customLeaderName: z.string().trim().max(60).default(''),

@@ -6,6 +6,7 @@ import { TTL, cached, invalidateMatchCategories, invalidateMatches } from '../li
 import {
   MATCH,
   assertAdmin,
+  assertAdminOrOwner,
   bool,
   decideAtStart,
   db,
@@ -634,7 +635,15 @@ export async function adminGetMatch(id: string): Promise<MatchView> {
 }
 
 export async function createMatch(actor: MatchActor, input: CreateMatchInput): Promise<MatchView> {
-  assertAdmin(actor);
+  // Admins can create any match; a non-admin creator may ONLY create a creator match.
+  const isCreatorFlow = input.classification === 'creator';
+  if (actor.role !== 'admin' && !isCreatorFlow) {
+    throw new ApiError(403, 'forbidden', 'Admin access required');
+  }
+  if (isCreatorFlow && actor.role !== 'admin') {
+    // Creator matches must be forced into the Creators section (never eSports/competitive).
+    input = { ...input, classification: 'creator', categoryId: 'creator', categoryName: 'Creators Matches' } as CreateMatchInput;
+  }
   await ensureDefaultMatchData();
   const d = db();
   const ref = d.collection(MATCH.matches).doc();
@@ -691,6 +700,7 @@ export async function createMatch(actor: MatchActor, input: CreateMatchInput): P
     createdAt: now,
     updatedAt: now,
     createdBy: actor.uid,
+    ownerUid: actor.uid,
   };
   await ref.set(doc);
   await writeMatchAudit(actor, 'match.create', {
@@ -703,10 +713,11 @@ export async function createMatch(actor: MatchActor, input: CreateMatchInput): P
 }
 
 export async function updateMatch(actor: MatchActor, id: string, patch: UpdateMatchInput): Promise<MatchView> {
-  assertAdmin(actor);
   const ref = db().collection(MATCH.matches).doc(id);
   const snap = await ref.get();
   if (!snap.exists) throw new ApiError(404, 'match_not_found', 'Match not found');
+  assertAdminOrOwner(actor, snap.data() ?? {});
+  const isCreatorFlow = snap.data()?.classification === 'creator';
   const before = mapMatch(id, snap.data() ?? {}, null);
 
   const update: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp() };
@@ -716,10 +727,16 @@ export async function updateMatch(actor: MatchActor, id: string, patch: UpdateMa
     'capacity', 'registrationEnabled', 'classification', 'visibility', 'logoUrl', 'registrationType',
     'approvalMode', 'maxPlayers', 'featured', 'featuredOrder', 'announcements',
   ] as const;
+  // A creator (non-admin) must NOT change admin-only fields on their creator match:
+  // classification, category, eligibility, featured flags.
+  const creatorLocked = isCreatorFlow && actor.role !== 'admin';
+  const creatorBlocked = ['classification', 'eligibility', 'featured', 'featuredOrder'];
   for (const key of copyKeys) {
-    if (patch[key] !== undefined) update[key] = patch[key];
+    if (patch[key] === undefined) continue;
+    if (creatorLocked && (creatorBlocked as readonly string[]).includes(key)) continue;
+    update[key] = patch[key];
   }
-  if (patch.categoryId !== undefined) {
+  if (patch.categoryId !== undefined && !creatorLocked) {
     update.categoryId = patch.categoryId;
     const cat = await categoryLookup(patch.categoryId, patch.categoryName ?? '');
     update.categoryName = patch.categoryId === 'custom' ? (patch.categoryName ?? cat.name) : cat.name;
@@ -777,10 +794,11 @@ export async function setMatchStatus(
   status: MatchStatus,
   reason = '',
 ): Promise<MatchView> {
-  assertAdmin(actor);
   const ref = db().collection(MATCH.matches).doc(id);
   const snap = await ref.get();
   if (!snap.exists) throw new ApiError(404, 'match_not_found', 'Match not found');
+  // Admin can change any match; a creator can only manage their OWN creator match.
+  assertAdminOrOwner(actor, snap.data() ?? {});
   const before = mapMatch(id, snap.data() ?? {}, null);
   if (before.status === status) return adminGetMatch(id);
   const now = FieldValue.serverTimestamp();

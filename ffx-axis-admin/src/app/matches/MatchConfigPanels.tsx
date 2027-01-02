@@ -349,6 +349,7 @@ export function MatchGeneralSettingsPanel({ onNotice, onError }: { onNotice: (ms
       const next = await updateMatchSettings({
         reminderLeadMinutes: settings.reminderLeadMinutes,
         matchAutoExpireHours: settings.matchAutoExpireHours,
+        ongoingMaxHours: settings.ongoingMaxHours,
         defaultDisputeHours: settings.defaultDisputeHours,
         defaultSquadSize: settings.defaultSquadSize,
         defaultCompetitionType: settings.defaultCompetitionType,
@@ -387,6 +388,10 @@ export function MatchGeneralSettingsPanel({ onNotice, onError }: { onNotice: (ms
           <div>
             <label className="label">Auto-expire after start (hours)</label>
             <input type="number" min={1} max={720} className="input" value={settings.matchAutoExpireHours} onChange={(e) => patch({ matchAutoExpireHours: Number(e.target.value) || 1 })} />
+          </div>
+          <div>
+            <label className="label">Max Ongoing duration (hours) — auto-expires if not finalised</label>
+            <input type="number" min={1} max={720} className="input" value={settings.ongoingMaxHours ?? 3} onChange={(e) => patch({ ongoingMaxHours: Number(e.target.value) || 1 })} />
           </div>
           <div>
             <label className="label">Default dispute window (hours)</label>

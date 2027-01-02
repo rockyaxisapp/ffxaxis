@@ -1306,16 +1306,26 @@ export async function adminRevokeCredentials(actor: MatchActor, matchId: string,
   await writeMatchAudit(actor, 'match.credentials.revoke', { matchId, reason });
 }
 
-/** Admin: release now. */
+/** Admin: release now. Rejects releasing into an expired/finalised match (does not restore it). */
 export async function adminReleaseCredentials(actor: MatchActor, matchId: string, reason = ''): Promise<CredentialsStatus> {
   const match = await getMatchView(matchId);
   if (!match) throw new ApiError(404, 'match_not_found', 'Match not found');
+  const status = String((match as unknown as { status?: string }).status ?? '');
+  if (status === 'expired') {
+    throw new ApiError(409, 'match_expired', 'This match is expired — releasing credentials cannot restore it.');
+  }
+  if (status === 'cancelled' || status === 'success' || status === 'archived') {
+    throw new ApiError(409, 'match_finalised', 'This match is already finalised.');
+  }
   const ref = db().collection(MATCH.credentials).doc(matchId);
   const snap = await ref.get();
   if (!snap.exists) throw new ApiError(404, 'credentials_not_found', 'No credentials have been set for this match yet');
+  const prev = snap.data() ?? {};
+  if (!prev.roomIdEnc && !prev.passwordEnc) throw new ApiError(400, 'credentials_empty', 'Save a Room ID and Password before releasing.');
+  const alreadyReleased = prev.visible === true;
   await ref.set({ releaseMode: 'immediate', visible: true, releaseAt: null, releasedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   await writeMatchAudit(actor, 'match.credentials.release', { matchId, reason });
-  await notifyCredentialsReleased(matchId, match.title);
+  await notifyCredentialsReleased(matchId, match.title, alreadyReleased);
   return adminGetCredentialsStatus(matchId);
 }
 
@@ -1338,19 +1348,27 @@ export async function processDueCredentialReleases(): Promise<number> {
   return released;
 }
 
-export async function notifyCredentialsReleased(matchId: string, matchTitle: string): Promise<void> {
+export async function notifyCredentialsReleased(matchId: string, matchTitle: string, reRelease = false): Promise<void> {
   const regs = await listMatchRegistrations(matchId);
   const uids = new Set<string>();
   for (const r of regs.confirmed) {
-    if (r.leaderUid) uids.add(r.leaderUid);
-    r.roster.forEach((p) => uids.add(p.uid));
+    // Only the SELECTED participants get credentials — for Duo/Squad the leader only
+    // if they selected themselves; for individual registrations the registered uid.
+    if (r.roster.length > 0) r.roster.forEach((p) => p.uid && uids.add(p.uid));
+    else if (r.uid) uids.add(r.uid);
   }
   const targets = Array.from(uids);
   // Deduplicate: only notify users who have not yet received a 'credentials_released' for this match.
-  const fresh = await filterUnnotified(matchId, 'credentials_released', targets);
-  // Only eligible, registered teams receive room credentials (confirmed registrations only).
+  // On a re-release (credentials updated after release) use a distinct key so a fresh notice is sent.
+  const fresh = reRelease ? targets : await filterUnnotified(matchId, 'credentials_released', targets);
   for (const uid of fresh) {
-    await notifyMatchUsers(matchId, 'credentials_released', 'Room credentials released', `Room ID and password are now available for “${matchTitle}”.`, [uid]);
+    await notifyMatchUsers(
+      matchId,
+      reRelease ? 'credentials_updated' : 'credentials_released',
+      reRelease ? 'Room credentials updated' : 'Room credentials released',
+      reRelease ? `Room ID and password for “${matchTitle}” were updated.` : `Room ID and password are now available for “${matchTitle}”.`,
+      [uid],
+    );
   }
   const ref = db().collection(MATCH.credentials).doc(matchId);
   await ref.set({ releasedTo: targets }, { merge: true }).catch(() => undefined);
