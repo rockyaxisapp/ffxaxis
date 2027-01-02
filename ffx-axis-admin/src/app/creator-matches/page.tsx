@@ -16,6 +16,7 @@ interface Config {
   allowedTypes: string[];
   fields: Record<string, FieldCfg>;
   requireApproval: boolean;
+  maxMatchesPerCreator?: number;
 }
 interface CreatorMatch {
   id: string;
@@ -97,7 +98,7 @@ export default function CreatorMatchesAdminPage() {
         apiRequest<{ config: Config }>('/api/admin/creator-matches/config'),
         apiRequest<{ matches: CreatorMatch[] }>('/api/admin/creator-matches').catch(() => ({ matches: [] })),
       ]);
-      setConfig(cfg.config);
+      setConfig({ ...cfg.config, maxMatchesPerCreator: cfg.config.maxMatchesPerCreator ?? 0 });
       setTypesText((cfg.config.allowedTypes ?? []).join(', '));
       setMatches(list.matches ?? []);
     } catch (err) {
@@ -116,7 +117,13 @@ export default function CreatorMatchesAdminPage() {
       const allowedTypes = typesText.split(',').map((s) => s.trim()).filter(Boolean);
       await apiRequest('/api/admin/creator-matches/config', {
         method: 'PATCH',
-        body: { enabled: config.enabled, allowedTypes, fields: config.fields, requireApproval: config.requireApproval },
+        body: {
+          enabled: config.enabled,
+          allowedTypes,
+          fields: config.fields,
+          requireApproval: config.requireApproval,
+          maxMatchesPerCreator: config.maxMatchesPerCreator ?? 0,
+        },
       });
       setNotice('Creator match configuration saved');
       await load();
@@ -166,6 +173,10 @@ export default function CreatorMatchesAdminPage() {
             <label className="flex items-center gap-2"><input type="checkbox" checked={config.enabled} onChange={(e) => setConfig({ ...config, enabled: e.target.checked })} />Creator matches enabled</label>
             <label className="flex items-center gap-2"><input type="checkbox" checked={config.requireApproval} onChange={(e) => setConfig({ ...config, requireApproval: e.target.checked })} />Require admin approval before going live</label>
           </div>
+          <label className="flex items-center gap-2 text-sm">
+            Maximum matches per creator (0 = unlimited)
+            <input type="number" min={0} max={10000} className="input" style={{ width: 110 }} value={config.maxMatchesPerCreator ?? 0} onChange={(e) => setConfig({ ...config, maxMatchesPerCreator: Number(e.target.value) || 0 })} />
+          </label>
           <div>
             <label className="label">Allowed creator match types (comma separated)</label>
             <input className="input" value={typesText} onChange={(e) => setTypesText(e.target.value)} placeholder="fun, giveaway" />

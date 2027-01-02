@@ -30,6 +30,7 @@ export const CustomFieldTypeSchema = z.enum([
   'multi_select',
   'date',
   'time',
+  'datetime',
   'url',
   'image',
   'video',
@@ -123,6 +124,7 @@ export const CustomFieldDefinitionSchema = z
     defaultValue: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).nullable().default(null),
     required: z.boolean().default(false),
     visible: z.boolean().default(true),
+    audience: z.array(z.enum(['admin', 'creator'])).min(1).default(['admin']),
     order: z.number().int().min(0).max(9999).default(0),
   })
   .strict();
@@ -646,6 +648,7 @@ export const CREATOR_FORM_FIELDS = [
   'description',
   'coverImageUrl',
   'competitionType',
+  'matchType',
   'gameMode',
   'map',
   'teamMode',
@@ -663,7 +666,7 @@ export type CreatorFormField = (typeof CREATOR_FORM_FIELDS)[number];
 /** Supported dynamic creator-form field types. */
 export const CREATOR_FIELD_TYPES = [
   'text', 'number', 'textarea', 'select', 'single_choice', 'multi_choice',
-  'date', 'time', 'datetime', 'image_upload', 'video_upload', 'image_url', 'video_url', 'toggle',
+  'date', 'time', 'datetime', 'url', 'image_upload', 'video_upload', 'image_url', 'video_url', 'toggle',
 ] as const;
 export type CreatorFieldType = (typeof CREATOR_FIELD_TYPES)[number];
 
@@ -686,6 +689,7 @@ export const CreatorFieldDefSchema = z
     /** Stable key used to store the creator's value (e.g. entryType). */
     key: z.string().trim().min(1).max(64),
     label: z.string().trim().min(1).max(80),
+    group: z.string().trim().max(80).optional(),
     description: z.string().trim().max(240).default(''),
     placeholder: z.string().trim().max(120).default(''),
     type: z.enum(CREATOR_FIELD_TYPES),
@@ -697,6 +701,9 @@ export const CreatorFieldDefSchema = z
     /** Optional numeric bounds for `number` (e.g. max participants). */
     min: z.number().optional(),
     max: z.number().optional(),
+    minLength: z.number().int().min(0).max(4000).optional(),
+    maxLength: z.number().int().min(1).max(4000).optional(),
+    preventPast: z.boolean().default(false),
     /** Maps this custom field to a built-in match property (e.g. 'maxPlayers'). */
     mapTo: z.string().trim().max(40).optional(),
   })
@@ -710,6 +717,8 @@ export const CreatorOptionSchema = z
     label: z.string().trim().min(1).max(60),
     enabled: z.boolean().default(true),
     order: z.number().int().min(0).max(999).default(0),
+    registrationType: z.enum(['individual', 'team']).optional(),
+    players: z.number().int().min(1).max(20).optional(),
   })
   .strict();
 
@@ -719,6 +728,9 @@ export const CreatorFieldConfigSchema = z
     enabled: z.boolean().default(true),
     required: z.boolean().default(false),
     label: z.string().trim().max(60).optional(),
+    description: z.string().trim().max(240).optional(),
+    placeholder: z.string().trim().max(120).optional(),
+    defaultValue: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).optional(),
   })
   .strict();
 
@@ -732,12 +744,19 @@ export const CreatorMatchConfigSchema = z
     fields: z.record(z.string(), CreatorFieldConfigSchema).default({}),
     /** Dynamic admin-defined custom fields (the form builder). */
     formFields: z.array(CreatorFieldDefSchema).max(80).optional(),
+    /** Shared match-definition field IDs available to this creator form. */
+    sharedFieldKeys: z.array(z.string().trim().min(1).max(64)).max(120).optional(),
     /** Game config lists (admin-editable, not hardcoded). */
     matchTypes: z.array(CreatorOptionSchema).max(30).optional(),
     maps: z.array(CreatorOptionSchema).max(40).optional(),
     gameModes: z.array(CreatorOptionSchema).max(30).optional(),
+    teamModes: z.array(CreatorOptionSchema).max(20).optional(),
+    allowedBannerMediaTypes: z.array(z.enum(['image', 'video'])).min(1).max(2).optional(),
+    maxMediaSizeMb: z.number().int().min(1).max(25).optional(),
     /** Whether creator matches need admin approval before going live. */
     requireApproval: z.boolean().default(false),
+    /** Lifetime creator-owned match limit; zero means unlimited. */
+    maxMatchesPerCreator: z.number().int().min(0).max(10000).default(0),
     /** Conditional logic rules (WHEN ... THEN show/hide/require/...). */
     conditionalRules: z.array(ConditionalRuleSchema).max(120).optional(),
     /** Dependent option filters (one field controls another's options). */
@@ -746,7 +765,96 @@ export const CreatorMatchConfigSchema = z
     preserveHiddenValues: z.boolean().default(false),
   })
   .partial()
-  .strict();
+  .strict()
+  .superRefine((config, ctx) => {
+    const fields = config.formFields ?? [];
+    const ids = new Set<string>();
+    const keys = new Set<string>([...CREATOR_FORM_FIELDS, ...(config.sharedFieldKeys ?? [])]);
+    keys.add('videoUrl');
+    const categories = config.allowedTypes ?? [];
+    if (config.allowedTypes !== undefined && config.enabled !== false && config.fields?.competitionType?.enabled !== false && categories.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['allowedTypes'], message: 'At least one match category is required while creator matches are enabled.' });
+    }
+    if (new Set(categories).size !== categories.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['allowedTypes'], message: 'Match categories must be unique.' });
+    }
+    if (config.teamModes !== undefined && config.enabled !== false && config.fields?.teamMode?.enabled !== false && config.teamModes.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['teamModes'], message: 'At least one participation mode is required while the field is visible.' });
+    }
+    for (const [index, field] of fields.entries()) {
+      if (ids.has(field.id)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'id'], message: 'Field IDs must be unique.' });
+      }
+      ids.add(field.id);
+      if (keys.has(field.key)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'key'], message: 'Field keys must be unique and cannot shadow built-in fields.' });
+      }
+      keys.add(field.key);
+      const optionValues = new Set<string>();
+      for (const [optionIndex, option] of field.options.entries()) {
+        if (optionValues.has(option.value)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'options', optionIndex, 'value'], message: 'Option values must be unique within a field.' });
+        }
+        optionValues.add(option.value);
+      }
+      if (field.enabled && ['select', 'single_choice', 'multi_choice'].includes(field.type) && optionValues.size === 0) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'options'], message: 'Selection fields need at least one option.' });
+      }
+      if (field.type === 'number' && typeof field.defaultValue === 'number' &&
+          ((field.min !== undefined && field.defaultValue < field.min) || (field.max !== undefined && field.defaultValue > field.max))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'defaultValue'], message: 'Number default must be within its configured range.' });
+      }
+      if ((field.type === 'select' || field.type === 'single_choice') && typeof field.defaultValue === 'string' &&
+          field.defaultValue !== '' && !optionValues.has(field.defaultValue)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'defaultValue'], message: 'Default must be one of the configured options.' });
+      }
+      if (field.type === 'multi_choice' && Array.isArray(field.defaultValue) &&
+          field.defaultValue.some((value) => !optionValues.has(value))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'defaultValue'], message: 'Every default selection must be one of the configured options.' });
+      }
+      if (field.min !== undefined && field.max !== undefined && field.min > field.max) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'max'], message: 'Maximum must be greater than or equal to minimum.' });
+      }
+      if (field.minLength !== undefined && field.maxLength !== undefined && field.minLength > field.maxLength) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['formFields', index, 'maxLength'], message: 'Maximum length must be greater than or equal to minimum length.' });
+      }
+    }
+    for (const key of ['matchTypes', 'maps', 'gameModes', 'teamModes'] as const) {
+      const seen = new Set<string>();
+      for (const [index, option] of (config[key] ?? []).entries()) {
+        if (seen.has(option.id)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key, index, 'id'], message: 'Option IDs must be unique.' });
+        }
+        seen.add(option.id);
+      }
+    }
+    const collectConditionFields = (expr: ConditionExpr): void => {
+      for (const condition of expr.conditions) {
+        if ('field' in condition) {
+          if (!keys.has(condition.field)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['conditionalRules'], message: `Rule condition references unknown field "${condition.field}".` });
+          }
+        } else {
+          collectConditionFields(condition);
+        }
+      }
+    };
+    for (const rule of config.conditionalRules ?? []) {
+      collectConditionFields(rule.when);
+      for (const action of rule.actions) {
+        for (const target of action.targets) {
+          if (!keys.has(target)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['conditionalRules'], message: `Rule action targets unknown field "${target}".` });
+          }
+        }
+      }
+    }
+    for (const dependency of config.dependencies ?? []) {
+      if (!keys.has(dependency.sourceField) || !keys.has(dependency.targetField) || dependency.sourceField === dependency.targetField) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dependencies'], message: 'Field dependencies must reference two different configured fields.' });
+      }
+    }
+  });
 
 /**
  * What a creator may send when creating/updating their own match.
@@ -783,9 +891,30 @@ export const CreatorMatchInputSchema = z
     /** Values for the admin-defined dynamic fields, keyed by field `key`. */
     customValues: z.record(z.string(), z.unknown()).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((input, ctx) => {
+    const validateMediaUrl = (value: string | undefined, field: string) => {
+      if (!value) return;
+      try {
+        const url = new URL(value);
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('invalid protocol');
+      } catch {
+        if (!/^\/uploads\/[a-z0-9/_-]+\.[a-z0-9]{2,8}$/i.test(value)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: 'Enter a valid HTTP(S) media URL.' });
+        }
+      }
+    };
+    validateMediaUrl(input.coverImageUrl, 'coverImageUrl');
+    validateMediaUrl(input.videoUrl, 'videoUrl');
+    if (input.bannerMediaType === 'video' && input.coverImageUrl) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['coverImageUrl'], message: 'An image URL cannot be used with a video banner.' });
+    }
+    if (input.bannerMediaType === 'image' && input.videoUrl) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['videoUrl'], message: 'A video URL cannot be used with an image banner.' });
+    }
+  });
 
-export const CreatorMatchPatchSchema = CreatorMatchInputSchema.partial().strict();
+export const CreatorMatchPatchSchema = CreatorMatchInputSchema;
 
 /** Register for a match with an optional SELECTED team roster (Duo=2, Squad=4). */
 export const RegisterMatchWithRosterSchema = z

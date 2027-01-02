@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 
 import { AdminShell, Notice, PageHeader } from '@/lib/components';
 import {
@@ -136,13 +137,22 @@ export default function MatchesAdminPage() {
     { id: 'reports', label: 'Reports & Moderation' },
     { id: 'categories', label: 'Match Categories' },
     { id: 'settings', label: 'Settings' },
-    { id: 'fields', label: 'Field Definitions' },
+    { id: 'fields', label: 'Shared Field Definitions' },
     { id: 'disputes', label: 'Disputes' },
   ];
 
   return (
     <AdminShell>
-      <PageHeader title="Esports Match Management" subtitle="Create matches, manage registrations, credentials, results and reports" />
+      <PageHeader
+        title="Match Management"
+        subtitle="Create and manage matches, registrations, room credentials, results and reports"
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Link href="/creator-matches/form" className="btn-secondary">Creator Form Builder</Link>
+            <Link href="/creator-matches" className="btn-secondary">Creator Match Management</Link>
+          </div>
+        }
+      />
       {error ? <Notice kind="error">{error}</Notice> : null}
       {notice ? <Notice kind="success">{notice}</Notice> : null}
 

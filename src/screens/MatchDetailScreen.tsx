@@ -25,6 +25,7 @@ import { useAppDialog } from '../components/AppDialog';
 import {
   WinnerStrip,
   formatMatchDate,
+  matchGameTypeLabel,
   matchMapLabel,
   matchModeLabel,
   matchStatusColor,
@@ -314,7 +315,17 @@ export default function MatchDetailScreen() {
   };
 
   const customFields = useMemo(() => {
-    if (!defs || !match) return [];
+    if (!match) return [];
+    if (match.classification === 'creator' && match.creatorFormSnapshot?.fields) {
+      return match.creatorFormSnapshot.fields
+        .filter((field) => field.enabled !== false && match.customValues[field.key] !== undefined && match.customValues[field.key] !== '' && match.customValues[field.key] !== null)
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        .map((field) => ({
+          label: field.label,
+          value: Array.isArray(match.customValues[field.key]) ? (match.customValues[field.key] as unknown[]).join(', ') : String(match.customValues[field.key]),
+        }));
+    }
+    if (!defs) return [];
     return defs.fields
       .filter((f) => f.visible && match.customValues[f.id] !== undefined && match.customValues[f.id] !== '' && match.customValues[f.id] !== null)
       .map((f) => ({ label: f.label, value: Array.isArray(match.customValues[f.id]) ? (match.customValues[f.id] as unknown[]).join(', ') : String(match.customValues[f.id]) }));
@@ -349,8 +360,10 @@ export default function MatchDetailScreen() {
   const statusColor = matchStatusColor(match.status);
   const dateText = formatMatchDate(match);
   const mode = matchModeLabel(match);
+  const gameType = matchGameTypeLabel(match);
   const map = matchMapLabel(match);
   const teamMode = matchTeamModeLabel(match);
+  const isVideoBanner = match.config?.bannerMediaType === 'video' && /^https?:\/\//i.test(match.videoUrl);
   const organizer = match.organizer;
   const organizerName = organizer?.kind === 'custom' && organizer.name ? organizer.name : 'FFx Axis';
   const organizerImage = organizer?.kind === 'custom' ? organizer.profileImageUrl : '';
@@ -370,7 +383,17 @@ export default function MatchDetailScreen() {
       >
         {/* Hero cover */}
         <View style={styles.hero}>
-          {match.coverImageUrl ? (
+          {isVideoBanner ? (
+            <Pressable
+              style={[styles.heroImg, styles.videoBanner]}
+              onPress={() => void Linking.openURL(match.videoUrl).catch(() => showToast('Could not open this video', 'alert-circle'))}
+              accessibilityRole="button"
+              accessibilityLabel="Open match video banner"
+            >
+              <Ionicons name="play-circle" size={48} color={colors.white} />
+              <Text style={styles.videoBannerText}>Tap to play video banner</Text>
+            </Pressable>
+          ) : match.coverImageUrl ? (
             <Image source={{ uri: match.coverImageUrl }} style={styles.heroImg} />
           ) : (
             <View style={[styles.heroImg, { backgroundColor: 'rgba(56, 182, 255, 0.18)' }]} />
@@ -630,6 +653,7 @@ export default function MatchDetailScreen() {
         <Section title="Match Configuration" icon="options-outline">
           <View style={styles.infoTable}>
             {mode ? <InfoRow label="Game Mode" value={mode} /> : null}
+            {gameType ? <InfoRow label="Match Type" value={gameType} /> : null}
             {map ? <InfoRow label="Map" value={map} /> : null}
             {teamMode ? <InfoRow label="Team Mode" value={teamMode} /> : null}
             {match.config?.team?.minLevel !== null && match.config?.team?.minLevel !== undefined ? (
@@ -935,6 +959,8 @@ const styles = StyleSheet.create({
   retryText: { color: colors.primaryBright, fontSize: 13, fontWeight: '700' },
   hero: { height: 190, borderRadius: radius.xl, overflow: 'hidden', backgroundColor: 'rgba(8, 11, 18, 0.9)', justifyContent: 'space-between' },
   heroImg: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, width: undefined, height: undefined },
+  videoBanner: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(13, 19, 31, 0.95)' },
+  videoBannerText: { color: colors.white, fontSize: 12, fontWeight: '700', marginTop: 6 },
   heroScrim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(5, 7, 13, 0.45)' },
   heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.md },
   saveBtn: {

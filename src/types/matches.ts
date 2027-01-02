@@ -26,7 +26,7 @@ export interface MatchConfigChoice {
 }
 
 export interface MatchConfig {
-  gameMode: { value: string; custom: string };
+  gameMode: { value: string; custom: string } | string;
   maps: { value: string; custom: string }[];
   team: { mode: string; customMode: string; players: number; minLevel: number | null; spectators: number | null; presetMode: string };
   gameplay: Record<string, MatchConfigChoice | null>;
@@ -39,6 +39,7 @@ export interface MatchConfig {
   bannerMediaType?: 'image' | 'video' | string;
   matchType?: string;
   map?: string;
+  teamMode?: string;
 }
 
 export interface MatchOrganizer {
@@ -94,6 +95,14 @@ export interface MatchSummary {
   config: MatchConfig;
   rulesText: string;
   customValues: Record<string, unknown>;
+  creatorFormSnapshot?: {
+    fields?: { key: string; label: string; description?: string; enabled?: boolean; order?: number }[];
+    builtInFields?: Record<string, { label?: string; enabled?: boolean }>;
+    matchTypes?: { id: string; label: string }[];
+    maps?: { id: string; label: string }[];
+    gameModes?: { id: string; label: string }[];
+    teamModes?: { id: string; label: string; players?: number; registrationType?: 'team' | 'individual' }[];
+  };
   status: MatchStatusValue;
   registrationEnabled: boolean;
   registrationOpen: boolean;

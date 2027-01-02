@@ -141,7 +141,7 @@ export function MatchForm({
     }
   };
 
-  const visibleFields = (definitions?.fields ?? []).filter((f) => f.visible).sort((a, b) => a.order - b.order);
+  const visibleFields = (definitions?.fields ?? []).filter((f) => f.visible && (f.audience ?? ['admin']).includes('admin')).sort((a, b) => a.order - b.order);
   const activeSections = (definitions?.sections ?? []).filter((s) => s.isActive);
 
   // Team System categories (reused for eligibility).
@@ -781,6 +781,12 @@ function CustomFieldInput({ def, value, onChange }: { def: MatchFieldDefinition;
       return (
         <Field label={labelNode} hint={def.description || undefined}>
           <input type="time" className="input" value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />
+        </Field>
+      );
+    case 'datetime':
+      return (
+        <Field label={labelNode} hint={def.description || undefined}>
+          <input type="datetime-local" className="input" value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />
         </Field>
       );
     case 'url':

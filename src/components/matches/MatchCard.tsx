@@ -57,20 +57,38 @@ export function matchStatusColor(status: MatchSummary['status']): string {
 export function formatMatchDate(match: MatchSummary): string {
   const { matchDate, startTime } = match.schedule;
   if (!matchDate) return startTime ? `Starts ${startTime}` : '';
-  const date = new Date(matchDate);
+  const dateParts = /^(\d{4})-(\d{2})-(\d{2})/.exec(matchDate);
+  const date = dateParts
+    ? new Date(Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3]))
+    : new Date(matchDate);
   if (Number.isNaN(date.getTime())) return startTime || '';
   const dateText = date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  return startTime ? `${dateText} · ${startTime}` : dateText;
+  const timeZoneLabel = match.schedule.timezone === 'Asia/Kathmandu' ? ' NPT' : '';
+  return startTime ? `${dateText} · ${startTime}${timeZoneLabel}` : dateText;
 }
 
 export function matchModeLabel(match: MatchSummary): string {
   const mode = match.config?.gameMode;
   if (!mode) return '';
+  if (typeof mode === 'string') {
+    return match.creatorFormSnapshot?.gameModes?.find((option) => option.id === mode)?.label ?? MODE_LABELS[mode] ?? mode;
+  }
   if (mode.value === 'custom' && mode.custom) return mode.custom;
   return MODE_LABELS[mode.value] ?? mode.value;
 }
 
+export function matchGameTypeLabel(match: MatchSummary): string {
+  const type = match.config?.matchType;
+  if (!type) return '';
+  return match.creatorFormSnapshot?.matchTypes?.find((option) => option.id === type)?.label ?? MODE_LABELS[type] ?? type;
+}
+
 export function matchMapLabel(match: MatchSummary): string {
+  if (match.config?.map) {
+    return match.creatorFormSnapshot?.maps?.find((option) => option.id === match.config.map)?.label ??
+      MAP_LABELS[match.config.map] ??
+      match.config.map;
+  }
   const maps = match.config?.maps ?? [];
   if (maps.length === 0) return '';
   return maps.map((m) => (m.value === 'custom' && m.custom ? m.custom : MAP_LABELS[m.value] ?? m.value)).join(', ');
@@ -78,9 +96,11 @@ export function matchMapLabel(match: MatchSummary): string {
 
 export function matchTeamModeLabel(match: MatchSummary): string {
   const team = match.config?.team;
-  if (!team) return '';
-  const label = team.mode === 'custom' && team.customMode ? team.customMode : TEAM_LABELS[team.mode] ?? team.mode;
-  const size = team.players ? ` · ${team.players} players` : '';
+  const mode = match.config?.teamMode ?? team?.mode;
+  if (!mode) return '';
+  const label = match.creatorFormSnapshot?.teamModes?.find((option) => option.id === mode)?.label ??
+    (mode === 'custom' && team?.customMode ? team.customMode : TEAM_LABELS[mode] ?? mode);
+  const size = team?.players ? ` · ${team.players} players` : '';
   return `${label}${size}`;
 }
 
@@ -109,6 +129,7 @@ export function MatchCard({
   const winner = match.status === 'success' ? match.winner : null;
   const dateText = formatMatchDate(match);
   const mode = matchModeLabel(match);
+  const gameType = matchGameTypeLabel(match);
   const map = matchMapLabel(match);
   const teamMode = matchTeamModeLabel(match);
   const organizerName = match.organizer?.kind === 'custom' ? match.organizer.name : 'FFx Axis';
@@ -169,6 +190,7 @@ export function MatchCard({
       {/* Essential chips */}
       <View style={styles.chips}>
         {dateText ? <Chip icon="calendar-outline" text={dateText} /> : null}
+        {gameType ? <Chip icon="flame-outline" text={gameType} /> : null}
         {mode ? <Chip icon="game-controller-outline" text={mode} /> : null}
         {teamMode ? <Chip icon="people-outline" text={teamMode} /> : null}
         {map ? <Chip icon="map-outline" text={map} /> : null}

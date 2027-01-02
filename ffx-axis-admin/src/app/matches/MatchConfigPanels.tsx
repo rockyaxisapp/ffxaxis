@@ -20,6 +20,7 @@ const FIELD_TYPES: { value: string; label: string }[] = [
   { value: 'multi_select', label: 'Multiple Selection' },
   { value: 'date', label: 'Date' },
   { value: 'time', label: 'Time' },
+  { value: 'datetime', label: 'Date & Time' },
   { value: 'url', label: 'URL' },
   { value: 'image', label: 'Image' },
   { value: 'video', label: 'Video' },
@@ -198,10 +199,9 @@ export function MatchSettingsPanel({ onNotice, onError }: { onNotice: (msg: stri
     <div className="mt-4 space-y-4">
       <div className="card flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-bold">Custom Field Builder</h2>
+          <h2 className="text-lg font-bold">Shared Match Field Builder</h2>
           <p className="text-xs text-slate-400">
-            Field definitions are versioned separately from match values (v{defs.version}). Changing a definition never breaks existing
-            matches — their stored values are preserved.
+          Versioned field definitions can be scoped to admin matches, creator matches, or both (v{defs.version}). Changing a definition never breaks existing matches — stored values are preserved.
           </p>
         </div>
         <div className="flex gap-2">
@@ -298,6 +298,19 @@ export function MatchSettingsPanel({ onNotice, onError }: { onNotice: (msg: stri
                       <input type="checkbox" checked={field.required} onChange={(e) => updateFields(defs.fields.map((f) => (f === field ? { ...f, required: e.target.checked } : f)))} />
                       Req
                     </label>
+                    <select
+                      className="input sm:col-span-2"
+                      aria-label={`${field.label} audience`}
+                      value={(field.audience ?? ['admin']).slice().sort().join(',')}
+                      onChange={(e) => updateFields(defs.fields.map((f) => (f === field ? {
+                        ...f,
+                        audience: e.target.value.split(',') as ('admin' | 'creator')[],
+                      } : f)))}
+                    >
+                      <option value="admin">Admin only</option>
+                      <option value="creator">Creator only</option>
+                      <option value="admin,creator">Admin and creators</option>
+                    </select>
                     <button className="text-danger sm:col-span-1" type="button" onClick={() => updateFields(defs.fields.filter((f) => f !== field))}>
                       ✕
                     </button>

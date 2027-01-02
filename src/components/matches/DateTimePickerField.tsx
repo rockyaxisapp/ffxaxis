@@ -37,6 +37,7 @@ export function DateTimePickerField({
   mode,
   value,
   placeholder,
+  description,
   onChange,
   preventPast = true,
 }: {
@@ -44,6 +45,7 @@ export function DateTimePickerField({
   mode: 'date' | 'time' | 'datetime';
   value: string;
   placeholder?: string;
+  description?: string;
   onChange: (value: string) => void;
   preventPast?: boolean;
 }) {
@@ -66,20 +68,33 @@ export function DateTimePickerField({
 
   const today = new Date();
   const isPast = (d: number) => preventPast && new Date(year, month, d, 23, 59, 59).getTime() < new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const selectionIsPast = preventPast && mode === 'datetime' &&
+    new Date(year, month, day, hour, minute).getTime() < today.getTime();
 
   const confirm = () => {
+    if (selectionIsPast || (mode !== 'time' && isPast(day))) return;
     if (mode === 'date') onChange(`${year}-${pad(month + 1)}-${pad(day)}`);
     else if (mode === 'time') onChange(`${pad(hour)}:${pad(minute)}`);
     else onChange(`${year}-${pad(month + 1)}-${pad(day)}T${pad(hour)}:${pad(minute)}`);
     setOpen(false);
   };
 
-  const display = value || placeholder || (mode === 'time' ? 'Select time' : mode === 'date' ? 'Select date' : 'Select date & time');
+  const display = value ? formatDisplay(value, mode) : placeholder || (mode === 'time' ? 'Select time' : mode === 'date' ? 'Select date' : 'Select date & time');
+  const openPicker = () => {
+    const current = parseValue(value, mode);
+    setYear(current.date.getFullYear());
+    setMonth(current.date.getMonth());
+    setDay(current.date.getDate());
+    setHour(current.hour);
+    setMinute(current.minute);
+    setOpen(true);
+  };
 
   return (
     <View style={{ marginBottom: spacing.md }}>
       <Text style={styles.label}>{label}</Text>
-      <Pressable style={styles.input} onPress={() => setOpen(true)}>
+      {description ? <Text style={styles.description}>{description}</Text> : null}
+      <Pressable style={styles.input} onPress={openPicker}>
         <Ionicons name={mode === 'time' ? 'time-outline' : 'calendar-outline'} size={16} color={colors.textMuted} />
         <Text style={[styles.inputText, !value && { color: colors.textFaint }]}>{display}</Text>
       </Pressable>
@@ -95,9 +110,9 @@ export function DateTimePickerField({
             {(mode === 'date' || mode === 'datetime') ? (
               <ScrollView>
                 <View style={styles.monthNav}>
-                  <Pressable onPress={() => { const m = month - 1; if (m < 0) { setMonth(11); setYear(year - 1); } else setMonth(m); }} style={styles.navBtn}><Ionicons name="chevron-back" size={18} color={colors.white} /></Pressable>
+                  <Pressable onPress={() => { const date = new Date(year, month - 1, 1); setYear(date.getFullYear()); setMonth(date.getMonth()); setDay(Math.min(day, daysInMonth(date.getFullYear(), date.getMonth()))); }} style={styles.navBtn}><Ionicons name="chevron-back" size={18} color={colors.white} /></Pressable>
                   <Text style={styles.monthLabel}>{MONTHS[month]} {year}</Text>
-                  <Pressable onPress={() => { const m = month + 1; if (m > 11) { setMonth(0); setYear(year + 1); } else setMonth(m); }} style={styles.navBtn}><Ionicons name="chevron-forward" size={18} color={colors.white} /></Pressable>
+                  <Pressable onPress={() => { const date = new Date(year, month + 1, 1); setYear(date.getFullYear()); setMonth(date.getMonth()); setDay(Math.min(day, daysInMonth(date.getFullYear(), date.getMonth()))); }} style={styles.navBtn}><Ionicons name="chevron-forward" size={18} color={colors.white} /></Pressable>
                 </View>
                 <View style={styles.weekRow}>{DAYS.map((d, i) => <Text key={i} style={styles.weekDay}>{d}</Text>)}</View>
                 <View style={styles.calGrid}>
@@ -122,11 +137,12 @@ export function DateTimePickerField({
               <View style={styles.timeRow}>
                 <Wheel label="Hour" values={Array.from({ length: 24 }, (_, i) => i)} value={hour} onChange={setHour} />
                 <Text style={styles.colon}>:</Text>
-                <Wheel label="Minute" values={Array.from({ length: 12 }, (_, i) => i * 5)} value={minute} onChange={setMinute} />
+                <Wheel label="Minute" values={Array.from({ length: 60 }, (_, i) => i)} value={minute} onChange={setMinute} />
               </View>
             ) : null}
 
-            <Pressable style={styles.confirmBtn} onPress={confirm}>
+            {selectionIsPast ? <Text style={styles.pastError}>Choose a future time (NPT).</Text> : null}
+            <Pressable style={[styles.confirmBtn, (selectionIsPast || (mode !== 'time' && isPast(day))) && { opacity: 0.45 }]} disabled={selectionIsPast || (mode !== 'time' && isPast(day))} onPress={confirm}>
               <Text style={styles.confirmText}>Done</Text>
             </Pressable>
           </View>
@@ -134,6 +150,16 @@ export function DateTimePickerField({
       </Modal>
     </View>
   );
+}
+
+function formatDisplay(value: string, mode: 'date' | 'time' | 'datetime'): string {
+  if (mode === 'time') return `${value} NPT`;
+  const dateValue = value.slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue);
+  if (!match) return value;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const dateText = date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return mode === 'datetime' ? `${dateText} · ${value.slice(11, 16)} NPT` : dateText;
 }
 
 function Wheel({ label, values, value, onChange }: { label: string; values: number[]; value: number; onChange: (n: number) => void }) {
@@ -153,6 +179,7 @@ function Wheel({ label, values, value, onChange }: { label: string; values: numb
 
 const styles = StyleSheet.create({
   label: { color: colors.text, fontWeight: '700', fontSize: 13, marginBottom: 6 },
+  description: { color: colors.textMuted, fontSize: 11.5, marginBottom: 6 },
   input: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: radius.lg, paddingHorizontal: spacing.md, paddingVertical: 11, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
   inputText: { color: colors.text, fontSize: 13.5, flex: 1 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
@@ -179,4 +206,5 @@ const styles = StyleSheet.create({
   wheelTextActive: { color: colors.white, fontWeight: '800' },
   confirmBtn: { backgroundColor: colors.primaryBright, borderRadius: radius.pill, paddingVertical: 12, alignItems: 'center', marginTop: spacing.md },
   confirmText: { color: colors.white, fontWeight: '800', fontSize: 14 },
+  pastError: { color: colors.danger, fontSize: 12, textAlign: 'center', marginTop: spacing.sm },
 });

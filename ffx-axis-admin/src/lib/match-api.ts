@@ -229,6 +229,7 @@ export interface MatchFieldDefinition {
   defaultValue: unknown;
   required: boolean;
   visible: boolean;
+  audience?: ('admin' | 'creator')[];
   order: number;
 }
 

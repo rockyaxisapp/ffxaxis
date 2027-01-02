@@ -10,6 +10,9 @@ export interface CreatorFieldConfig {
   enabled: boolean;
   required: boolean;
   label?: string;
+  description?: string;
+  placeholder?: string;
+  defaultValue?: string | number | boolean | string[];
 }
 
 export interface CreatorFieldOption { value: string; label: string; order: number }
@@ -17,6 +20,7 @@ export interface CreatorFieldDef {
   id: string;
   key: string;
   label: string;
+  group?: string;
   description: string;
   placeholder: string;
   type: string;
@@ -27,18 +31,65 @@ export interface CreatorFieldDef {
   defaultValue?: string | number | boolean | string[];
   min?: number;
   max?: number;
+  minLength?: number;
+  maxLength?: number;
+  preventPast?: boolean;
   mapTo?: string;
+  shared?: boolean;
 }
-export interface CreatorOption { id: string; label: string; enabled: boolean; order: number }
+export interface CreatorOption {
+  id: string;
+  label: string;
+  enabled: boolean;
+  order: number;
+  registrationType?: 'individual' | 'team';
+  players?: number;
+}
+export type CreatorConditionOperator =
+  | 'equals' | 'not_equals' | 'contains' | 'not_contains'
+  | 'is_empty' | 'is_not_empty' | 'includes_any' | 'includes_all';
+export interface CreatorLeafCondition {
+  field: string;
+  operator: CreatorConditionOperator;
+  value?: string | number | boolean | string[];
+}
+export interface CreatorConditionExpr {
+  op: 'AND' | 'OR';
+  conditions: (CreatorConditionExpr | CreatorLeafCondition)[];
+}
+export interface CreatorRuleAction {
+  type: 'show' | 'hide' | 'require' | 'optional' | 'enable' | 'disable';
+  targets: string[];
+}
+export interface CreatorConditionalRule {
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  when: CreatorConditionExpr;
+  actions: CreatorRuleAction[];
+}
+export interface CreatorFieldDependency {
+  sourceField: string;
+  whenValue: string | string[];
+  targetField: string;
+  allowed: string[];
+}
 
 export interface CreatorMatchConfig {
   enabled: boolean;
   allowedTypes: string[];
   fields: Record<string, CreatorFieldConfig>;
   formFields?: CreatorFieldDef[];
+  sharedFormFields?: CreatorFieldDef[];
+  sharedFieldKeys?: string[];
   matchTypes?: CreatorOption[];
   maps?: CreatorOption[];
   gameModes?: CreatorOption[];
+  teamModes?: CreatorOption[];
+  allowedBannerMediaTypes?: ('image' | 'video')[];
+  maxMediaSizeMb?: number;
+  conditionalRules?: CreatorConditionalRule[];
+  dependencies?: CreatorFieldDependency[];
   requireApproval: boolean;
 }
 

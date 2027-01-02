@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -14,17 +14,108 @@ import {
   fetchCreatorMatchConfig,
   uploadCreatorMedia,
   type CreatorFieldDef,
+  type CreatorFieldDependency,
+  type CreatorOption,
+  type CreatorConditionExpr,
+  type CreatorLeafCondition,
   type CreatorMatchConfig,
 } from '../services/creatorMatchService';
 
-const TEAM_MODES = [
-  { value: 'solo', label: 'Solo', registrationType: 'individual' as const },
-  { value: 'duo', label: 'Duo', registrationType: 'team' as const },
-  { value: 'squad', label: 'Squad', registrationType: 'team' as const },
-];
-
 const pickerType = (type: string): 'date' | 'time' | 'datetime' | null =>
   type === 'date' ? 'date' : type === 'time' ? 'time' : type === 'datetime' ? 'datetime' : null;
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function evaluateCondition(expr: CreatorConditionExpr | CreatorLeafCondition, values: Record<string, unknown>): boolean {
+  if ('field' in expr) {
+    const actual = values[expr.field];
+    const expected = expr.value;
+    const empty = actual == null || actual === '' || (Array.isArray(actual) && actual.length === 0);
+    switch (expr.operator) {
+      case 'is_empty': return empty;
+      case 'is_not_empty': return !empty;
+      case 'equals': return String(actual ?? '') === String(expected ?? '');
+      case 'not_equals': return String(actual ?? '') !== String(expected ?? '');
+      case 'contains': return Array.isArray(actual) ? actual.map(String).includes(String(expected ?? '')) : String(actual ?? '').toLowerCase().includes(String(expected ?? '').toLowerCase());
+      case 'not_contains': return Array.isArray(actual) ? !actual.map(String).includes(String(expected ?? '')) : !String(actual ?? '').toLowerCase().includes(String(expected ?? '').toLowerCase());
+      case 'includes_any': {
+        const actualValues = Array.isArray(actual) ? actual.map(String) : [String(actual ?? '')];
+        const expectedValues = Array.isArray(expected) ? expected.map(String) : [String(expected ?? '')];
+        return expectedValues.some((item) => actualValues.includes(item));
+      }
+      case 'includes_all': {
+        const actualValues = Array.isArray(actual) ? actual.map(String) : [String(actual ?? '')];
+        const expectedValues = Array.isArray(expected) ? expected.map(String) : [String(expected ?? '')];
+        return expectedValues.length > 0 && expectedValues.every((item) => actualValues.includes(item));
+      }
+    }
+  }
+  const results = expr.conditions.map((condition) => evaluateCondition(condition, values));
+  return expr.op === 'AND' ? results.every(Boolean) : results.some(Boolean);
+}
+
+function resolveCreatorFieldStates(config: CreatorMatchConfig | null, values: Record<string, unknown>) {
+  const states: Record<string, { visible: boolean; required: boolean; enabled: boolean }> = {};
+  for (const [key, field] of Object.entries(config?.fields ?? {})) {
+    states[key] = { visible: field.enabled !== false, enabled: field.enabled !== false, required: field.required === true };
+  }
+  for (const field of [...(config?.formFields ?? []), ...(config?.sharedFormFields ?? [])]) {
+    states[field.key] = { visible: field.enabled !== false, enabled: field.enabled !== false, required: field.required === true };
+  }
+  for (const rule of config?.conditionalRules ?? []) {
+    if (rule.enabled === false || !evaluateCondition(rule.when, values)) continue;
+    for (const action of rule.actions) {
+      for (const key of action.targets) {
+        const state = states[key];
+        if (!state) continue;
+        if (action.type === 'show') state.visible = true;
+        if (action.type === 'hide') state.visible = false;
+        if (action.type === 'require') state.required = true;
+        if (action.type === 'optional') state.required = false;
+        if (action.type === 'enable') state.enabled = true;
+        if (action.type === 'disable') state.enabled = false;
+      }
+    }
+  }
+  for (const state of Object.values(states)) {
+    if (!state.visible) state.required = false;
+  }
+  return states;
+}
+
+function filterCreatorOptions(
+  fieldKey: string,
+  options: CreatorOption[],
+  dependencies: CreatorFieldDependency[] | undefined,
+  values: Record<string, unknown>,
+): CreatorOption[] {
+  const allowedValues = filterDependentValues(fieldKey, options.map((option) => option.id), dependencies, values);
+  return options.filter((option) => allowedValues.includes(option.id));
+}
+
+function filterDependentValues(
+  fieldKey: string,
+  allValues: string[],
+  dependencies: CreatorFieldDependency[] | undefined,
+  values: Record<string, unknown>,
+): string[] {
+  const allowed = new Set<string>();
+  const applicable = (dependencies ?? []).filter((dependency) => dependency.targetField === fieldKey);
+  for (const dependency of applicable) {
+    const source = values[dependency.sourceField];
+    const sourceValues = Array.isArray(source) ? source.map(String) : [String(source ?? '')];
+    const triggerValues = Array.isArray(dependency.whenValue) ? dependency.whenValue.map(String) : [String(dependency.whenValue)];
+    if (triggerValues.some((value) => sourceValues.includes(value))) dependency.allowed.forEach((value) => allowed.add(value));
+  }
+  return allowed.size > 0 ? allValues.filter((value) => allowed.has(value)) : allValues;
+}
 
 /**
  * Creator Match creation — 100% ADMIN-DEFINED (GET /api/creator-matches/config).
@@ -65,14 +156,31 @@ export default function CreatorMatchCreateScreen() {
     fetchCreatorMatchConfig()
       .then((cfg) => {
         setConfig(cfg);
-        setCompetitionType(cfg.allowedTypes[0] ?? 'fun');
-        setMatchType((cfg.matchTypes ?? []).find((o) => o.enabled !== false)?.id ?? '');
-        setGameMode((cfg.gameModes ?? []).find((o) => o.enabled !== false)?.id ?? '');
-        setMap((cfg.maps ?? []).find((o) => o.enabled !== false)?.id ?? '');
+        const defaultText = (key: string, fallback = '') => {
+          const value = cfg.fields[key]?.defaultValue;
+          return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
+        };
+        setTitle(defaultText('title'));
+        setDescription(defaultText('description'));
+        setCompetitionType(defaultText('competitionType', cfg.allowedTypes[0] ?? 'fun'));
+        setBannerMediaType((cfg.allowedBannerMediaTypes ?? ['image', 'video'])[0] ?? 'image');
+        setCoverImageUrl(defaultText('coverImageUrl'));
+        setVideoUrl(defaultText('videoUrl'));
+        setMatchType(defaultText('matchType', (cfg.matchTypes ?? []).find((o) => o.enabled !== false)?.id ?? ''));
+        setGameMode(defaultText('gameMode', (cfg.gameModes ?? []).find((o) => o.enabled !== false)?.id ?? ''));
+        setMap(defaultText('map', (cfg.maps ?? []).find((o) => o.enabled !== false)?.id ?? ''));
+        setTeamMode(defaultText('teamMode', (cfg.teamModes ?? []).find((o) => o.enabled !== false)?.id ?? ''));
+        setMatchDate(defaultText('matchDate'));
+        setStartTime(defaultText('startTime'));
+        setRegistrationClosesAt(defaultText('registrationClosesAt'));
+        setMaxPlayers(defaultText('maxPlayers'));
+        setMaxTeams(defaultText('maxTeams'));
+        setRulesText(defaultText('rulesText'));
+        setAnnouncement(defaultText('announcement'));
         // Seed dynamic field defaults.
         const seed: Record<string, unknown> = {};
-        for (const f of cfg.formFields ?? []) {
-          if (f.defaultValue !== undefined) seed[f.key] = f.defaultValue;
+        for (const f of [...(cfg.formFields ?? []), ...(cfg.sharedFormFields ?? [])]) {
+          if (f.enabled !== false && f.defaultValue !== undefined) seed[f.key] = f.defaultValue;
         }
         setCustomValues(seed);
       })
@@ -80,15 +188,47 @@ export default function CreatorMatchCreateScreen() {
       .finally(() => setLoadingCfg(false));
   }, [showDialog]);
 
-  const enabled = useCallback((key: string) => config?.fields[key]?.enabled !== false, [config]);
+  const participation = (config?.teamModes ?? []).find((m) => m.id === teamMode && m.enabled !== false);
+  const registrationType = participation?.registrationType ?? (teamMode === 'solo' ? 'individual' : 'team');
+  const values = useMemo(() => ({
+    title, description, competitionType, matchType, gameMode, map, teamMode, registrationType, matchDate, startTime,
+    registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement,
+    coverImageUrl: bannerMediaType === 'video' ? videoUrl : coverImageUrl,
+    videoUrl,
+    ...customValues,
+  }), [title, description, competitionType, matchType, gameMode, map, teamMode, registrationType, matchDate, startTime, registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement, bannerMediaType, videoUrl, coverImageUrl, customValues]);
+  const fieldStates = useMemo(() => resolveCreatorFieldStates(config, values), [config, values]);
+  const enabled = useCallback((key: string) => fieldStates[key]?.visible !== false && fieldStates[key]?.enabled !== false, [fieldStates]);
   const label = (key: string, fallback: string) => config?.fields[key]?.label || fallback;
-  const required = (key: string) => config?.fields[key]?.required === true;
+  const required = (key: string) => fieldStates[key]?.required === true;
+  const fieldDescription = (key: string) => config?.fields[key]?.description;
+  const placeholder = (key: string, fallback = '') => config?.fields[key]?.placeholder || fallback;
+  const creatorChoices = (key: string, options: CreatorOption[]) =>
+    filterCreatorOptions(key, options.filter((option) => option.enabled !== false), config?.dependencies, values);
+  const categoryChoices = creatorChoices(
+    'competitionType',
+    (config?.allowedTypes ?? ['fun']).map((id, order) => ({ id, label: id, enabled: true, order })),
+  );
+  const matchTypeChoices = creatorChoices('matchType', config?.matchTypes ?? []);
+  const mapChoices = creatorChoices('map', config?.maps ?? []);
+  const gameModeChoices = creatorChoices('gameMode', config?.gameModes ?? []);
+  const teamModeChoices = creatorChoices('teamMode', config?.teamModes ?? []);
 
   const sortedFormFields = useMemo<CreatorFieldDef[]>(
-    () => (config?.formFields ?? []).filter((f) => f.enabled !== false).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
-    [config],
+    () => ([...(config?.formFields ?? []), ...(config?.sharedFormFields ?? [])])
+      .filter((f) => fieldStates[f.key]?.visible !== false && fieldStates[f.key]?.enabled !== false)
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((field) => {
+        const availableValues = filterDependentValues(field.key, field.options.map((item) => item.value), config?.dependencies, values);
+        return {
+          ...field,
+          required: fieldStates[field.key]?.required ?? field.required,
+          options: field.options.filter((option) => availableValues.includes(option.value)),
+        };
+      }),
+    [config, fieldStates],
   );
-
   const pickBanner = async () => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -99,6 +239,11 @@ export default function CreatorMatchCreateScreen() {
       });
       if (result.canceled || !result.assets[0]) return;
       const a = result.assets[0];
+      const maxBytes = (config?.maxMediaSizeMb ?? 25) * 1024 * 1024;
+      if (a.fileSize && a.fileSize > maxBytes) {
+        showToast(`Choose a file no larger than ${config?.maxMediaSizeMb ?? 25} MB`, 'alert-circle');
+        return;
+      }
       setUploadingBanner(true);
       const uploaded = await uploadCreatorMedia({ uri: a.uri, name: a.fileName ?? `banner.${bannerMediaType === 'video' ? 'mp4' : 'jpg'}`, type: a.mimeType ?? (bannerMediaType === 'video' ? 'video/mp4' : 'image/jpeg') });
       if (bannerMediaType === 'video') setVideoUrl(uploaded.url);
@@ -119,6 +264,11 @@ export default function CreatorMatchCreateScreen() {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: isVideo ? ['videos'] : ['images'], quality: 0.9 });
       if (result.canceled || !result.assets[0]) return;
       const a = result.assets[0];
+      const maxBytes = (config?.maxMediaSizeMb ?? 25) * 1024 * 1024;
+      if (a.fileSize && a.fileSize > maxBytes) {
+        showToast(`Choose a file no larger than ${config?.maxMediaSizeMb ?? 25} MB`, 'alert-circle');
+        return;
+      }
       const uploaded = await uploadCreatorMedia({ uri: a.uri, name: a.fileName ?? `file.${isVideo ? 'mp4' : 'jpg'}`, type: a.mimeType ?? (isVideo ? 'video/mp4' : 'image/jpeg') });
       setCustomValues((p) => ({ ...p, [f.key]: uploaded.url }));
       showToast('Uploaded', 'checkmark-circle');
@@ -129,14 +279,20 @@ export default function CreatorMatchCreateScreen() {
 
   const submit = async () => {
     if (!config) return;
-    const mode = TEAM_MODES.find((m) => m.value === teamMode) ?? TEAM_MODES[2]!;
-    const payload: Record<string, unknown> = { teamMode: mode.value, registrationType: mode.registrationType };
+    const selectedBannerUrl = bannerMediaType === 'video' ? videoUrl.trim() : coverImageUrl.trim();
+    if (enabled('coverImageUrl') && selectedBannerUrl && !isHttpUrl(selectedBannerUrl)) {
+      showToast('Enter a valid HTTP(S) banner URL', 'alert-circle');
+      return;
+    }
+    const payload: Record<string, unknown> = {};
     if (enabled('title')) payload.title = title.trim();
     if (enabled('description')) payload.description = description.trim();
     if (enabled('competitionType')) payload.competitionType = competitionType;
-    if (matchType) payload.matchType = matchType;
-    if (gameMode) payload.gameMode = gameMode;
-    if (map) payload.map = map;
+    if (enabled('matchType') && matchType) payload.matchType = matchType;
+    if (enabled('gameMode') && gameMode) payload.gameMode = gameMode;
+    if (enabled('map') && map) payload.map = map;
+    if (enabled('teamMode') && teamMode) payload.teamMode = teamMode;
+    if (enabled('registrationType')) payload.registrationType = registrationType;
     if (enabled('matchDate')) payload.matchDate = matchDate.trim();
     if (enabled('startTime')) payload.startTime = startTime.trim();
     if (enabled('maxPlayers') && maxPlayers.trim()) payload.maxPlayers = Number(maxPlayers);
@@ -154,7 +310,8 @@ export default function CreatorMatchCreateScreen() {
     payload.customValues = customValues;
 
     for (const key of Object.keys(config.fields)) {
-      if (required(key) && enabled(key) && (payload[key] === undefined || payload[key] === '')) {
+      const fieldValue = key === 'coverImageUrl' && bannerMediaType === 'video' ? payload.videoUrl : payload[key];
+      if (required(key) && enabled(key) && (fieldValue === undefined || fieldValue === '')) {
         showToast(`${label(key, key)} is required`, 'alert-circle');
         return;
       }
@@ -190,21 +347,23 @@ export default function CreatorMatchCreateScreen() {
   return (
     <EsportsScaffold title="Create Creator Match" subtitle="Host your own FFx Axis match" leadingIcon="add-circle-outline">
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {enabled('title') ? <Field label={label('title', 'Match title') + (required('title') ? ' *' : '')} value={title} onChange={setTitle} placeholder="e.g. Friday Night Fun Cup" /> : null}
-        {enabled('description') ? <Field label={label('description', 'Description') + (required('description') ? ' *' : '')} value={description} onChange={setDescription} multiline placeholder="Talk about the match" /> : null}
+        {enabled('title') ? <Field label={label('title', 'Match title') + (required('title') ? ' *' : '')} value={title} onChange={setTitle} description={fieldDescription('title')} placeholder={placeholder('title', 'e.g. Friday Night Fun Cup')} /> : null}
+        {enabled('description') ? <Field label={label('description', 'Description') + (required('description') ? ' *' : '')} value={description} onChange={setDescription} description={fieldDescription('description')} multiline placeholder={placeholder('description', 'Talk about the match')} /> : null}
+        <Text style={styles.hint}>Scheduled times are shown and saved in Nepal Time (NPT).</Text>
 
         {enabled('coverImageUrl') ? (
           <View style={styles.block}>
             <Text style={styles.label}>{label('coverImageUrl', 'Banner')}</Text>
+            {fieldDescription('coverImageUrl') ? <Text style={styles.hint}>{fieldDescription('coverImageUrl')}</Text> : null}
             <View style={styles.chips}>
-              <Pressable onPress={() => setBannerMediaType('image')} style={[styles.chip, bannerMediaType === 'image' && styles.chipActive]}>
+              {(config?.allowedBannerMediaTypes ?? ['image', 'video']).includes('image') ? <Pressable onPress={() => setBannerMediaType('image')} style={[styles.chip, bannerMediaType === 'image' && styles.chipActive]}>
                 <Ionicons name="image-outline" size={13} color={bannerMediaType === 'image' ? colors.white : colors.textMuted} />
                 <Text style={[styles.chipText, bannerMediaType === 'image' && styles.chipTextActive]}>Image</Text>
-              </Pressable>
-              <Pressable onPress={() => setBannerMediaType('video')} style={[styles.chip, bannerMediaType === 'video' && styles.chipActive]}>
+              </Pressable> : null}
+              {(config?.allowedBannerMediaTypes ?? ['image', 'video']).includes('video') ? <Pressable onPress={() => setBannerMediaType('video')} style={[styles.chip, bannerMediaType === 'video' && styles.chipActive]}>
                 <Ionicons name="videocam-outline" size={13} color={bannerMediaType === 'video' ? colors.white : colors.textMuted} />
                 <Text style={[styles.chipText, bannerMediaType === 'video' && styles.chipTextActive]}>Video</Text>
-              </Pressable>
+              </Pressable> : null}
             </View>
             <Pressable style={styles.uploadBtn} onPress={() => void pickBanner()} disabled={uploadingBanner}>
               <Ionicons name="cloud-upload-outline" size={16} color={colors.primaryBright} />
@@ -213,7 +372,7 @@ export default function CreatorMatchCreateScreen() {
             <TextInput
               value={bannerMediaType === 'video' ? videoUrl : coverImageUrl}
               onChangeText={bannerMediaType === 'video' ? setVideoUrl : setCoverImageUrl}
-              placeholder={bannerMediaType === 'video' ? 'Or paste a video URL (https://…)' : 'Or paste an image URL (https://…)'}
+              placeholder={placeholder('coverImageUrl', bannerMediaType === 'video' ? 'Or paste a video URL (https://…)' : 'Or paste an image URL (https://…)')}
               placeholderTextColor={colors.textFaint}
               style={styles.input}
             />
@@ -221,28 +380,34 @@ export default function CreatorMatchCreateScreen() {
               <Image source={{ uri: coverImageUrl.trim() }} style={styles.preview} />
             ) : null}
             {bannerMediaType === 'video' && videoUrl.trim() ? (
-              <View style={styles.videoPreview}>
+              <Pressable style={styles.videoPreview} onPress={() => void Linking.openURL(videoUrl.trim()).catch(() => showToast('Could not open this video', 'alert-circle'))}>
                 <Ionicons name="videocam" size={22} color={colors.primaryBright} />
-                <Text style={styles.videoPreviewText} numberOfLines={1}>{videoUrl.trim()}</Text>
-              </View>
+                <Text style={styles.videoPreviewText} numberOfLines={1}>Tap to preview · {videoUrl.trim()}</Text>
+              </Pressable>
             ) : null}
           </View>
         ) : null}
 
-        <Text style={styles.label}>{label('competitionType', 'Match type')}{required('competitionType') ? ' *' : ''}</Text>
-        <View style={styles.chips}>
-          {(config?.allowedTypes ?? ['fun']).map((t) => (
-            <Pressable key={t} onPress={() => setCompetitionType(t)} style={[styles.chip, competitionType === t && styles.chipActive]}>
-              <Text style={[styles.chipText, competitionType === t && styles.chipTextActive]}>{t}</Text>
-            </Pressable>
-          ))}
-        </View>
-
-        {(config?.matchTypes ?? []).filter((o) => o.enabled !== false).length > 0 ? (
+        {enabled('competitionType') ? (
           <>
-            <Text style={styles.label}>Game type</Text>
+            <Text style={styles.label}>{label('competitionType', 'Match category')}{required('competitionType') ? ' *' : ''}</Text>
+            {fieldDescription('competitionType') ? <Text style={styles.hint}>{fieldDescription('competitionType')}</Text> : null}
             <View style={styles.chips}>
-              {(config?.matchTypes ?? []).filter((o) => o.enabled !== false).map((o) => (
+              {categoryChoices.map((option) => (
+                <Pressable key={option.id} onPress={() => setCompetitionType(option.id)} style={[styles.chip, competitionType === option.id && styles.chipActive]}>
+                  <Text style={[styles.chipText, competitionType === option.id && styles.chipTextActive]}>{option.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        {enabled('matchType') && matchTypeChoices.length > 0 ? (
+          <>
+            <Text style={styles.label}>{label('matchType', 'Game type')}{required('matchType') ? ' *' : ''}</Text>
+            {fieldDescription('matchType') ? <Text style={styles.hint}>{fieldDescription('matchType')}</Text> : null}
+            <View style={styles.chips}>
+              {matchTypeChoices.map((o) => (
                 <Pressable key={o.id} onPress={() => setMatchType(o.id)} style={[styles.chip, matchType === o.id && styles.chipActive]}>
                   <Text style={[styles.chipText, matchType === o.id && styles.chipTextActive]}>{o.label}</Text>
                 </Pressable>
@@ -251,11 +416,12 @@ export default function CreatorMatchCreateScreen() {
           </>
         ) : null}
 
-        {(config?.maps ?? []).filter((o) => o.enabled !== false).length > 0 ? (
+        {enabled('map') && mapChoices.length > 0 ? (
           <>
-            <Text style={styles.label}>Map</Text>
+            <Text style={styles.label}>{label('map', 'Map')}{required('map') ? ' *' : ''}</Text>
+            {fieldDescription('map') ? <Text style={styles.hint}>{fieldDescription('map')}</Text> : null}
             <View style={styles.chips}>
-              {(config?.maps ?? []).filter((o) => o.enabled !== false).map((o) => (
+              {mapChoices.map((o) => (
                 <Pressable key={o.id} onPress={() => setMap(o.id)} style={[styles.chip, map === o.id && styles.chipActive]}>
                   <Text style={[styles.chipText, map === o.id && styles.chipTextActive]}>{o.label}</Text>
                 </Pressable>
@@ -264,34 +430,55 @@ export default function CreatorMatchCreateScreen() {
           </>
         ) : null}
 
-        <Text style={styles.label}>{label('registrationType', 'Registration')}{required('registrationType') ? ' *' : ''}</Text>
-        <View style={styles.chips}>
-          {TEAM_MODES.map((m) => (
-            <Pressable key={m.value} onPress={() => setTeamMode(m.value)} style={[styles.chip, teamMode === m.value && styles.chipActive]}>
-              <Text style={[styles.chipText, teamMode === m.value && styles.chipTextActive]}>{m.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Text style={styles.hint}>{teamMode === 'solo' ? 'Players register individually.' : teamMode === 'duo' ? 'Team leader selects 2 players from their team.' : 'Team leader selects 4 players from their team.'}</Text>
+        {enabled('gameMode') && gameModeChoices.length > 0 ? (
+          <>
+            <Text style={styles.label}>{label('gameMode', 'Game mode')}{required('gameMode') ? ' *' : ''}</Text>
+            {fieldDescription('gameMode') ? <Text style={styles.hint}>{fieldDescription('gameMode')}</Text> : null}
+            <View style={styles.chips}>
+              {gameModeChoices.map((o) => (
+                <Pressable key={o.id} onPress={() => setGameMode(o.id)} style={[styles.chip, gameMode === o.id && styles.chipActive]}>
+                  <Text style={[styles.chipText, gameMode === o.id && styles.chipTextActive]}>{o.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
 
-        {enabled('matchDate') ? <DateTimePickerField label={label('matchDate', 'Match date') + (required('matchDate') ? ' *' : '')} mode="date" value={matchDate} onChange={setMatchDate} placeholder="Select match date" /> : null}
-        {enabled('startTime') ? <DateTimePickerField label={label('startTime', 'Start time') + (required('startTime') ? ' *' : '')} mode="time" value={startTime} onChange={setStartTime} placeholder="Select start time" /> : null}
-        {enabled('registrationClosesAt') ? <DateTimePickerField label={label('registrationClosesAt', 'Registration deadline')} mode="datetime" value={registrationClosesAt} onChange={setRegistrationClosesAt} placeholder="Select deadline" /> : null}
-        {enabled('maxPlayers') && teamMode === 'solo' ? <Field label={label('maxPlayers', 'Max participants')} value={maxPlayers} onChange={setMaxPlayers} placeholder="e.g. 100" keyboardType="number-pad" /> : null}
-        {enabled('maxTeams') && teamMode !== 'solo' ? <Field label={label('maxTeams', 'Max teams')} value={maxTeams} onChange={setMaxTeams} placeholder="e.g. 25" keyboardType="number-pad" /> : null}
-        {enabled('rulesText') ? <Field label={label('rulesText', 'Rules & instructions')} value={rulesText} onChange={setRulesText} multiline placeholder="Rules, prizes, instructions" /> : null}
-        {enabled('announcement') ? <Field label={label('announcement', 'Announcement')} value={announcement} onChange={setAnnouncement} multiline placeholder="Optional pinned note" /> : null}
+        {enabled('teamMode') ? (
+          <>
+            <Text style={styles.label}>{label('registrationType', 'Registration')}{required('registrationType') ? ' *' : ''}</Text>
+            {fieldDescription('teamMode') ? <Text style={styles.hint}>{fieldDescription('teamMode')}</Text> : null}
+            <View style={styles.chips}>
+              {teamModeChoices.map((m) => (
+                <Pressable key={m.id} onPress={() => setTeamMode(m.id)} style={[styles.chip, teamMode === m.id && styles.chipActive]}>
+                  <Text style={[styles.chipText, teamMode === m.id && styles.chipTextActive]}>{m.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.hint}>{registrationType === 'individual' ? 'Players register individually.' : `Team leader selects ${participation?.players ?? (teamMode === 'duo' ? 2 : 4)} players from their team.`}</Text>
+          </>
+        ) : null}
+
+        {enabled('matchDate') ? <DateTimePickerField label={label('matchDate', 'Match date') + (required('matchDate') ? ' *' : '')} mode="date" value={matchDate} onChange={setMatchDate} description={fieldDescription('matchDate')} placeholder={placeholder('matchDate', 'Select match date')} /> : null}
+        {enabled('startTime') ? <DateTimePickerField label={label('startTime', 'Start time') + (required('startTime') ? ' *' : '')} mode="time" value={startTime} onChange={setStartTime} description={fieldDescription('startTime')} placeholder={placeholder('startTime', 'Select start time')} preventPast={false} /> : null}
+        {enabled('registrationClosesAt') ? <DateTimePickerField label={label('registrationClosesAt', 'Registration deadline')} mode="datetime" value={registrationClosesAt} onChange={setRegistrationClosesAt} description={fieldDescription('registrationClosesAt')} placeholder={placeholder('registrationClosesAt', 'Select deadline')} /> : null}
+        {enabled('maxPlayers') && registrationType === 'individual' ? <Field label={label('maxPlayers', 'Max participants')} value={maxPlayers} onChange={setMaxPlayers} description={fieldDescription('maxPlayers')} placeholder={placeholder('maxPlayers', 'e.g. 100')} keyboardType="number-pad" /> : null}
+        {enabled('maxTeams') && registrationType === 'team' ? <Field label={label('maxTeams', 'Max teams')} value={maxTeams} onChange={setMaxTeams} description={fieldDescription('maxTeams')} placeholder={placeholder('maxTeams', 'e.g. 25')} keyboardType="number-pad" /> : null}
+        {enabled('rulesText') ? <Field label={label('rulesText', 'Rules & instructions')} value={rulesText} onChange={setRulesText} description={fieldDescription('rulesText')} multiline placeholder={placeholder('rulesText', 'Rules, prizes, instructions')} /> : null}
+        {enabled('announcement') ? <Field label={label('announcement', 'Announcement')} value={announcement} onChange={setAnnouncement} description={fieldDescription('announcement')} multiline placeholder={placeholder('announcement', 'Optional pinned note')} /> : null}
 
         {/* Dynamic admin-defined fields (form builder). */}
         {sortedFormFields.length > 0 ? <Text style={styles.sectionTitle}>Additional details</Text> : null}
-        {sortedFormFields.map((f) => (
-          <DynamicField
-            key={f.id}
-            field={f}
-            value={customValues[f.key]}
-            onChange={(v) => setCustomValues((p) => ({ ...p, [f.key]: v }))}
-            onPickMedia={() => void pickDynamicMedia(f)}
-          />
+        {sortedFormFields.map((f, index) => (
+          <View key={f.id}>
+            {f.group && (index === 0 || sortedFormFields[index - 1]?.group !== f.group) ? <Text style={styles.sectionTitle}>{f.group}</Text> : null}
+            <DynamicField
+              field={f}
+              value={customValues[f.key]}
+              onChange={(v) => setCustomValues((p) => ({ ...p, [f.key]: v }))}
+              onPickMedia={() => void pickDynamicMedia(f)}
+            />
+          </View>
         ))}
 
         <Pressable style={[styles.submit, busy && { opacity: 0.6 }]} disabled={busy} onPress={() => void submit()}>
@@ -311,27 +498,27 @@ export default function CreatorMatchCreateScreen() {
 function DynamicField({ field, value, onChange, onPickMedia }: { field: CreatorFieldDef; value: unknown; onChange: (v: unknown) => void; onPickMedia: () => void }) {
   const labelText = `${field.label}${field.required ? ' *' : ''}`;
   const picker = pickerType(field.type);
+  const description = field.description ? <Text style={styles.hint}>{field.description}</Text> : null;
 
   if (picker) {
-    return <DateTimePickerField label={labelText} mode={picker} value={typeof value === 'string' ? value : ''} placeholder={field.placeholder} onChange={(v) => onChange(v)} />;
+    return <DateTimePickerField label={labelText} mode={picker} value={typeof value === 'string' ? value : ''} placeholder={field.placeholder} description={field.description} onChange={(v) => onChange(v)} preventPast={field.preventPast} />;
   }
   if (field.type === 'textarea') {
-    return <Field label={labelText} value={typeof value === 'string' ? value : ''} onChange={onChange} multiline placeholder={field.placeholder} />;
+    return <View>{description}<Field label={labelText} value={typeof value === 'string' ? value : ''} onChange={onChange} multiline placeholder={field.placeholder} /></View>;
   }
   if (field.type === 'number') {
-    return <Field label={labelText} value={value != null ? String(value) : ''} onChange={(v) => onChange(v)} keyboardType="number-pad" placeholder={field.placeholder} />;
+    return <View>{description}<Field label={labelText} value={value != null ? String(value) : ''} onChange={(v) => onChange(v === '' ? undefined : Number(v))} keyboardType="number-pad" placeholder={field.placeholder} /></View>;
   }
-  if (field.type === 'text' || field.type === 'image_url' || field.type === 'video_url') {
-    return <Field label={labelText} value={typeof value === 'string' ? value : ''} onChange={onChange} placeholder={field.placeholder || (field.type === 'text' ? '' : 'https://…')} />;
+  if (field.type === 'text' || field.type === 'url' || field.type === 'image_url' || field.type === 'video_url') {
+    return <View>{description}<Field label={labelText} value={typeof value === 'string' ? value : ''} onChange={onChange} placeholder={field.placeholder || (field.type === 'text' ? '' : 'https://…')} keyboardType={field.type === 'text' ? 'default' : 'url'} /></View>;
   }
   if (field.type === 'toggle') {
     const on = value === true;
     return (
       <View style={{ marginBottom: spacing.md }}>
         <Text style={styles.label}>{labelText}</Text>
-        <Pressable onPress={() => onChange(!on)} style={[styles.chip, on && styles.chipActive, { alignSelf: 'flex-start' }]}>
-          <Text style={[styles.chipText, on && styles.chipTextActive]}>{on ? 'Yes' : 'No'}</Text>
-        </Pressable>
+        {description}
+        <Switch value={on} onValueChange={onChange} trackColor={{ false: colors.surfaceBorder, true: colors.primaryBright }} />
       </View>
     );
   }
@@ -339,6 +526,7 @@ function DynamicField({ field, value, onChange, onPickMedia }: { field: CreatorF
     return (
       <View style={{ marginBottom: spacing.md }}>
         <Text style={styles.label}>{labelText}</Text>
+        {description}
         <Pressable style={styles.uploadBtn} onPress={onPickMedia}>
           <Ionicons name="cloud-upload-outline" size={16} color={colors.primaryBright} />
           <Text style={styles.uploadBtnText}>{typeof value === 'string' && value ? 'Uploaded ✓ (tap to replace)' : field.type === 'video_upload' ? 'Upload video' : 'Upload image'}</Text>
@@ -346,11 +534,15 @@ function DynamicField({ field, value, onChange, onPickMedia }: { field: CreatorF
       </View>
     );
   }
+  if (field.type === 'select') {
+    return <DropdownField field={field} value={typeof value === 'string' ? value : ''} onChange={onChange} />;
+  }
   if (field.type === 'multi_choice') {
     const arr = Array.isArray(value) ? (value as string[]) : [];
     return (
       <View style={{ marginBottom: spacing.md }}>
         <Text style={styles.label}>{labelText}</Text>
+        {description}
         <View style={styles.chips}>
           {(field.options ?? []).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((o) => {
             const on = arr.includes(o.value);
@@ -368,6 +560,7 @@ function DynamicField({ field, value, onChange, onPickMedia }: { field: CreatorF
   return (
     <View style={{ marginBottom: spacing.md }}>
       <Text style={styles.label}>{labelText}</Text>
+      {description}
       <View style={styles.chips}>
         {(field.options ?? []).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((o) => {
           const on = value === o.value;
@@ -382,10 +575,46 @@ function DynamicField({ field, value, onChange, onPickMedia }: { field: CreatorF
   );
 }
 
-function Field({ label, value, onChange, multiline, placeholder, keyboardType }: { label: string; value: string; onChange: (v: string) => void; multiline?: boolean; placeholder?: string; keyboardType?: 'default' | 'number-pad' }) {
+function DropdownField({ field, value, onChange }: { field: CreatorFieldDef; value: string; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const options = field.options.slice().sort((a, b) => a.order - b.order);
+  const selectedLabel = options.find((option) => option.value === value)?.label;
+  return (
+    <View style={{ marginBottom: spacing.md }}>
+      <Text style={styles.label}>{field.label}{field.required ? ' *' : ''}</Text>
+      {field.description ? <Text style={styles.hint}>{field.description}</Text> : null}
+      <Pressable style={styles.input} onPress={() => setOpen(true)}>
+        <Text style={{ color: selectedLabel ? colors.text : colors.textFaint, flex: 1 }}>{selectedLabel ?? field.placeholder ?? 'Select an option'}</Text>
+        <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
+      </Pressable>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.dropdownBackdrop} onPress={() => setOpen(false)}>
+          <View style={styles.dropdownSheet}>
+            <Text style={styles.sectionTitle}>{field.label}</Text>
+            <ScrollView>
+              {options.map((option) => (
+                <Pressable
+                  key={option.value}
+                  style={styles.dropdownOption}
+                  onPress={() => { onChange(option.value); setOpen(false); }}
+                >
+                  <Text style={{ color: value === option.value ? colors.primaryBright : colors.text, fontWeight: '700' }}>{option.label}</Text>
+                  {value === option.value ? <Ionicons name="checkmark" size={18} color={colors.primaryBright} /> : null}
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </Pressable>
+      </Modal>
+    </View>
+  );
+}
+
+function Field({ label, value, onChange, multiline, placeholder, keyboardType, description }: { label: string; value: string; onChange: (v: string) => void; multiline?: boolean; placeholder?: string; keyboardType?: 'default' | 'number-pad' | 'url'; description?: string }) {
   return (
     <View style={{ marginBottom: spacing.md }}>
       <Text style={styles.label}>{label}</Text>
+      {description ? <Text style={styles.hint}>{description}</Text> : null}
       <TextInput
         value={value}
         onChangeText={onChange}
@@ -416,6 +645,9 @@ const styles = StyleSheet.create({
   preview: { width: '100%', height: 150, borderRadius: radius.lg, marginTop: spacing.sm },
   videoPreview: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(56,182,255,0.1)', borderRadius: radius.lg, padding: spacing.sm, marginTop: spacing.sm },
   videoPreviewText: { color: colors.text, fontSize: 12, flex: 1 },
+  dropdownBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: spacing.lg },
+  dropdownSheet: { maxHeight: '75%', backgroundColor: '#0D1422', borderRadius: radius.xl, padding: spacing.lg, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  dropdownOption: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.1)' },
   submit: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.primaryBright, borderRadius: radius.pill, paddingVertical: 14, marginTop: spacing.md },
   submitText: { color: colors.white, fontWeight: '800', fontSize: 14.5 },
 });

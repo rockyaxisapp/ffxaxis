@@ -69,8 +69,12 @@ const creatorUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
-    if (!file.mimetype.startsWith('image/') && !file.mimetype.startsWith('video/')) {
-      cb(new ApiError(400, 'invalid_file_type', 'Only image or video uploads are allowed'));
+    const supportedTypes = new Set([
+      'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif',
+      'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v', 'video/3gpp',
+    ]);
+    if (!supportedTypes.has(file.mimetype.toLowerCase())) {
+      cb(new ApiError(400, 'invalid_file_type', 'Use a supported JPEG, PNG, WebP, GIF, AVIF, MP4, MOV, WebM or 3GP file.'));
       return;
     }
     cb(null, true);
@@ -84,6 +88,11 @@ creatorMatchRouter.post(
   asyncHandler(async (req, res) => {
     const file = req.file;
     if (!file) throw new ApiError(400, 'file_required', 'Attach an image or video as `file`');
+    const config = await getCreatorMatchConfig();
+    const maxBytes = (config.maxMediaSizeMb ?? 25) * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new ApiError(413, 'file_too_large', `Media files must be no larger than ${config.maxMediaSizeMb ?? 25} MB.`);
+    }
     const kind: 'image' | 'video' = file.mimetype.startsWith('video/') ? 'video' : 'image';
     const name = file.originalname || `${kind} attachment`;
     if (!isCloudinaryConfigured()) {

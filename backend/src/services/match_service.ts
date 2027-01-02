@@ -2,7 +2,7 @@ import { FieldValue, Timestamp, type DocumentData } from 'firebase-admin/firesto
 import type { z } from 'zod';
 
 import { ApiError } from '../lib/errors.js';
-import { TTL, cached, invalidateMatchCategories, invalidateMatches } from '../lib/cache.js';
+import { TTL, cached, invalidateKey, invalidateMatchCategories, invalidateMatches } from '../lib/cache.js';
 import {
   MATCH,
   assertAdmin,
@@ -27,19 +27,14 @@ import {
   BUILT_IN_SECTIONS,
 } from './match_config_engine.js';
 import type {
-  ConditionalRule,
-  ConditionalCondition,
-  ConditionalAction,
-  FieldDependency,
-  FieldDependencyMode,
-} from './match_config_engine.js';
-import type {
   CreateMatchSchema,
   UpdateMatchSchema,
   MatchCategoryInputSchema,
   MatchCategoryPatchSchema,
   MatchSettingsSchema,
   SaveFieldDefinitionsSchema,
+  ConditionalRule,
+  FieldDependency,
 } from '../schemas/match_schemas.js';
 import type { MatchConfig, MatchEligibility, MatchCapacity } from '../schemas/match_schemas.js';
 type CreateMatchInput = z.infer<typeof CreateMatchSchema>;
@@ -307,6 +302,7 @@ export interface FieldDefinitionView {
   defaultValue: unknown;
   required: boolean;
   visible: boolean;
+  audience: ('admin' | 'creator')[];
   order: number;
 }
 
@@ -344,11 +340,17 @@ function slugFieldId(label: string, taken: Set<string>): string {
 function mapFieldDefinitions(data: DocumentData): FieldDefinitionsView {
   const sections = Array.isArray(data.sections) ? (data.sections as SectionView[]) : BUILT_IN_SECTIONS.map((s) => ({ ...s, description: '', isActive: true, builtIn: true }));
   const fields = Array.isArray(data.fields)
-    ? (data.fields as FieldDefinitionView[]).map((f) => ({
-      ...f,
-      options: Array.isArray(f.options) ? f.options : [],
-      order: num(f.order) ?? 0,
-    }))
+    ? (data.fields as FieldDefinitionView[]).map((f) => {
+      const audience: ('admin' | 'creator')[] = Array.isArray(f.audience)
+        ? f.audience.filter((value): value is 'admin' | 'creator' => value === 'admin' || value === 'creator')
+        : [];
+      return {
+        ...f,
+        options: Array.isArray(f.options) ? f.options : [],
+        audience: audience.length > 0 ? audience : (['admin'] as ('admin' | 'creator')[]),
+        order: num(f.order) ?? 0,
+      };
+    })
     : [];
   return {
     version: num(data.version) ?? 1,
@@ -434,21 +436,13 @@ export async function saveFieldDefinitions(actor: MatchActor, input: SaveFieldDe
       defaultValue: f.defaultValue ?? null,
       required: Boolean(f.required),
       visible: f.visible !== false,
+      audience: f.audience ?? ['admin'],
       order: f.order,
     });
   }
 
   // ---- conditional rules / dependencies / hidden-value policy ----
   const knownFieldIds = new Set(fields.map((f) => f.id));
-  const knownOptions = new Map<string, string[]>();
-  for (const f of fields) {
-    const set = new Set<string>();
-    for (const opt of f.options) {
-      set.add(opt.value);
-      set.add(opt.label);
-    }
-    knownOptions.set(f.id, [...set]);
-  }
   const rawRules = Array.isArray(input.conditionalRules) ? input.conditionalRules : [];
   const conditionalRules: ConditionalRule[] = [];
   const ruleIds = new Set<string>();
@@ -460,41 +454,39 @@ export async function saveFieldDefinitions(actor: MatchActor, input: SaveFieldDe
       id = `rule_${i}`;
     }
     ruleIds.add(id);
-    const rawConds = Array.isArray(r.conditions) ? [...r.conditions] : [];
-    // If nested groups exist (value is non-primitive), recursively sanitize them too.
-    const sanitize = (cs: ConditionalCondition[]): ConditionalCondition[] => cs.map((c) => {
-      if (c.value !== null && typeof c.value === 'object') {
-        const g = c as unknown as { kind?: string; conditions?: ConditionalCondition[] };
-        if (Array.isArray(g.conditions)) {
-          return { ...c, conditions: sanitize(g.conditions) } as ConditionalCondition;
+    const referencedFields = new Set<string>();
+    const collect = (node: ConditionalRule['when']): void => {
+      for (const condition of node.conditions) {
+        if ('field' in condition) referencedFields.add(condition.field);
+        else collect(condition);
+      }
+    };
+    collect(r.when);
+    for (const fieldId of referencedFields) {
+      if (!knownFieldIds.has(fieldId)) {
+        throw new ApiError(400, 'invalid_rule_field', `Rule "${r.name}" references unknown field "${fieldId}".`);
+      }
+    }
+    for (const action of r.actions) {
+      for (const fieldId of action.targets) {
+        if (!knownFieldIds.has(fieldId)) {
+          throw new ApiError(400, 'invalid_rule_target', `Rule "${r.name}" targets unknown field "${fieldId}".`);
         }
       }
-      return c;
-    });
-    const conditions = sanitize(rawConds);
-    const targets = (Array.isArray(r.targetFields) ? r.targetFields : []).filter((t) => knownFieldIds.has(t));
-    if (!targets.length) continue;
-    conditionalRules.push({
-      id,
-      name: r.name ?? '',
-      enabled: r.enabled !== false,
-      logic: r.logic === 'or' ? 'or' : 'and',
-      conditions,
-      targets: targets.map((t) => ({ fieldId: t, action: 'show' as ConditionalAction })),
-      action: (r.action ?? 'show') as ConditionalAction,
-      actionValue: r.actionValue,
-    });
+    }
+    conditionalRules.push({ ...r, id });
   }
   const rawDeps = Array.isArray(input.dependencies) ? input.dependencies : [];
-  const dependencies: FieldDependency[] = rawDeps
-    .filter((d) => knownFieldIds.has(d.fieldId) && knownFieldIds.has(d.sourceFieldId) && d.fieldId !== d.sourceFieldId)
-    .map((d) => ({
-      fieldId: d.fieldId,
-      sourceFieldId: d.sourceFieldId,
-      mode: (d.mode ?? 'filterOptions') as FieldDependencyMode,
-      optionsByValue: d.optionsByValue ?? {},
-      enabledByValue: d.enabledByValue ?? {},
-    }));
+  const dependencies: FieldDependency[] = [];
+  for (const dependency of rawDeps) {
+    if (!knownFieldIds.has(dependency.sourceField) || !knownFieldIds.has(dependency.targetField)) {
+      throw new ApiError(400, 'invalid_dependency_field', 'A field dependency references an unknown field.');
+    }
+    if (dependency.sourceField === dependency.targetField) {
+      throw new ApiError(400, 'invalid_dependency_field', 'A field cannot depend on itself.');
+    }
+    dependencies.push(dependency);
+  }
   const preserveHiddenValues = Boolean(input.preserveHiddenValues);
 
   await d.collection(MATCH.fieldDefVersions).doc().set({
@@ -508,6 +500,7 @@ export async function saveFieldDefinitions(actor: MatchActor, input: SaveFieldDe
     savedAt: FieldValue.serverTimestamp(),
   });
   await ref.set({ version, sections, fields, conditionalRules, dependencies, preserveHiddenValues, updatedAt: FieldValue.serverTimestamp() });
+  await invalidateKey('creator-matches:form-config:v2');
 
   // Re-validate values of existing matches against the new definitions only for
   // *newly required* fields? No: existing matches keep their stored values and never break.
@@ -556,6 +549,7 @@ export interface MatchView {
   config: MatchConfig;
   rulesText: string;
   customValues: Record<string, unknown>;
+  creatorFormSnapshot?: Record<string, unknown>;
   eligibility: MatchEligibility;
   capacity: MatchCapacity;
   status: MatchStatus;
@@ -641,6 +635,9 @@ function mapMatch(id: string, data: DocumentData, category: { name: string; colo
     config: (data.config ?? {}) as MatchConfig,
     rulesText: str(data.rulesText),
     customValues: (data.customValues ?? {}) as Record<string, unknown>,
+    creatorFormSnapshot: data.creatorFormSnapshot && typeof data.creatorFormSnapshot === 'object'
+      ? data.creatorFormSnapshot as Record<string, unknown>
+      : undefined,
     eligibility: (data.eligibility ?? {}) as MatchEligibility,
     capacity,
     status,
@@ -713,11 +710,55 @@ export async function adminGetMatch(id: string): Promise<MatchView> {
   return match;
 }
 
-export async function createMatch(actor: MatchActor, input: CreateMatchInput): Promise<MatchView> {
-  // Admins can create any match; a non-admin creator may ONLY create a creator match.
-  const isCreatorFlow = input.classification === 'creator';
-  if (actor.role !== 'admin' && !isCreatorFlow) {
+export async function createMatch(
+  actor: MatchActor,
+  input: CreateMatchInput,
+  creatorContext?: CreatorMatchCreationContext,
+): Promise<MatchView> {
+  return createMatchWithContext(actor, input, creatorContext);
+}
+
+export interface CreatorMatchCreationContext {
+  creatorName: string;
+  creatorFormSnapshot: Record<string, unknown>;
+  customValues: Record<string, unknown>;
+  maxMatchesPerCreator: number;
+}
+
+export function assertMatchCreationPermission(
+  actor: MatchActor,
+  classification: CreateMatchInput['classification'],
+  hasCreatorPolicyContext: boolean,
+): void {
+  if (actor.role === 'admin') return;
+  if (classification !== 'creator') {
     throw new ApiError(403, 'forbidden', 'Admin access required');
+  }
+  if (!hasCreatorPolicyContext || actor.uid.length === 0) {
+    throw new ApiError(403, 'forbidden', 'Creator matches must be created through the creator policy.');
+  }
+}
+
+export function creatorMatchQuotaReached(limit: number, createdCount: number): boolean {
+  return limit > 0 && createdCount >= limit;
+}
+
+export function mergeCustomValuesPreservingExisting(
+  previous: Record<string, unknown>,
+  cleaned: Record<string, unknown>,
+): Record<string, unknown> {
+  return { ...previous, ...cleaned };
+}
+
+async function createMatchWithContext(
+  actor: MatchActor,
+  input: CreateMatchInput,
+  creatorContext?: CreatorMatchCreationContext,
+): Promise<MatchView> {
+  const isCreatorFlow = input.classification === 'creator';
+  assertMatchCreationPermission(actor, input.classification, creatorContext !== undefined);
+  if (creatorContext && (!isCreatorFlow || actor.role === 'admin')) {
+    throw new ApiError(400, 'invalid_creator_context', 'Creator metadata is only valid for creator-owned match creation.');
   }
   if (isCreatorFlow && actor.role !== 'admin') {
     // Creator matches must be forced into the Creators section (never eSports/competitive).
@@ -733,13 +774,13 @@ export async function createMatch(actor: MatchActor, input: CreateMatchInput): P
   // Validate custom values against current field definitions (only provided keys).
   const defsDoc = await d.collection(MATCH.fieldDefs).doc('current').get();
   const defs = mapFieldDefinitions(defsDoc.data() ?? {});
-  const { errors, cleaned } = validateCustomValues(
-    defs.fields.filter((f) => f.visible),
-    input.customValues,
-  );
-  if (errors.length > 0) {
-    throw new ApiError(400, 'invalid_custom_fields', 'Some custom fields are invalid', errors);
-  }
+  const { errors, cleaned } = creatorContext
+    ? { errors: [], cleaned: {} as Record<string, unknown> }
+    : validateCustomValues(
+        defs.fields.filter((f) => f.visible && f.audience.includes('admin')),
+        input.customValues,
+      );
+  if (errors.length > 0) throw new ApiError(400, 'invalid_custom_fields', 'Some custom fields are invalid', errors);
 
   const now = FieldValue.serverTimestamp();
   const doc = {
@@ -780,8 +821,39 @@ export async function createMatch(actor: MatchActor, input: CreateMatchInput): P
     updatedAt: now,
     createdBy: actor.uid,
     ownerUid: actor.uid,
+    ...(creatorContext ? {
+      createdByUid: actor.uid,
+      creatorName: creatorContext.creatorName,
+      creatorFormSnapshot: creatorContext.creatorFormSnapshot,
+      customValues: creatorContext.customValues,
+    } : {}),
   };
-  await ref.set(doc);
+  if (creatorContext && creatorContext.maxMatchesPerCreator > 0) {
+    const quotaRef = d.collection('creatorMatchQuotas').doc(actor.uid);
+    const quotaSnapshot = await quotaRef.get();
+    const initialCount = quotaSnapshot.exists
+      ? num(quotaSnapshot.data()?.createdCount) ?? 0
+      : (await d.collection(MATCH.matches)
+          .where('ownerUid', '==', actor.uid)
+          .count()
+          .get()).data().count;
+    await d.runTransaction(async (tx) => {
+      const quota = await tx.get(quotaRef);
+      const createdCount = quota.exists
+        ? num(quota.data()?.createdCount) ?? initialCount
+        : initialCount;
+      if (creatorMatchQuotaReached(creatorContext.maxMatchesPerCreator, createdCount)) {
+        throw new ApiError(403, 'creator_match_quota_reached', 'You have reached the match creation limit set by an administrator.');
+      }
+      tx.set(quotaRef, {
+        createdCount: createdCount + 1,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      tx.create(ref, doc);
+    });
+  } else {
+    await ref.set(doc);
+  }
   await writeMatchAudit(actor, 'match.create', {
     matchId: ref.id,
     newState: { title: input.title, categoryId: input.categoryId, status: input.status },
@@ -824,9 +896,20 @@ export async function updateMatch(actor: MatchActor, id: string, patch: UpdateMa
   if (patch.customValues !== undefined) {
     const defsDoc = await db().collection(MATCH.fieldDefs).doc('current').get();
     const defs = mapFieldDefinitions(defsDoc.data() ?? {});
-    const { errors, cleaned } = validateCustomValues(defs.fields.filter((f) => f.visible), patch.customValues);
-    if (errors.length > 0) throw new ApiError(400, 'invalid_custom_fields', 'Some custom fields are invalid', errors);
-    update.customValues = cleaned;
+    if (isCreatorFlow && actor.role !== 'admin') {
+      update.customValues = patch.customValues;
+    } else {
+      const activeFields = defs.fields.filter((f) => f.visible && f.audience.includes('admin'));
+      const { errors, cleaned } = validateCustomValues(
+        activeFields,
+        patch.customValues,
+      );
+      if (errors.length > 0) throw new ApiError(400, 'invalid_custom_fields', 'Some custom fields are invalid', errors);
+      update.customValues = mergeCustomValuesPreservingExisting(
+        ((snap.data()?.customValues ?? {}) as Record<string, unknown>),
+        cleaned,
+      );
+    }
     update.configVersion = num(defsDoc.data()?.version) ?? 1;
   }
 
