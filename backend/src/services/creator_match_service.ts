@@ -338,12 +338,12 @@ export async function getCreatorMatchRegistrations(matchId: string) {
 /** Public Creator Matches listing for the dedicated section. */
 export async function listPublicCreatorMatches(limit = 30): Promise<MatchView[]> {
   const { listPublicMatches } = await import('./match_service.js');
-  // creator classification list (public feed).
-  const page = await listPublicMatches({ status: 'active', limit } as never).catch(() => ({ matches: [] as MatchView[] }));
-  const all = [...(page.matches ?? [])];
-  // Also pull recently completed creator matches so results are visible.
-  const done = await listPublicMatches({ status: 'success', limit } as never).catch(() => ({ matches: [] as MatchView[] }));
-  all.push(...(done.matches ?? []));
+  // Public creator feed: active (upcoming), playing (ongoing), expired and success.
+  const statuses = ['active', 'playing', 'expired', 'success'] as const;
+  const pages = await Promise.all(
+    statuses.map((status) => listPublicMatches({ status, limit } as never).catch(() => ({ matches: [] as MatchView[] }))),
+  );
+  const all = pages.flatMap((p) => p.matches ?? []);
   return all
     .filter((m) => String((m as unknown as { classification?: string }).classification) === 'creator')
     .sort((a, b) => String((b as unknown as { publishedAt?: string; createdAt?: string }).publishedAt ?? (b as unknown as { createdAt?: string }).createdAt ?? '').localeCompare(String((a as unknown as { publishedAt?: string; createdAt?: string }).publishedAt ?? (a as unknown as { createdAt?: string }).createdAt ?? '')));

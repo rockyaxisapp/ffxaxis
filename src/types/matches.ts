@@ -72,7 +72,9 @@ export interface MatchSummary {
   categoryName: string;
   categoryColor: string;
   competitionType: string;
-  classification?: 'esports' | 'competitive';
+  classification?: 'esports' | 'competitive' | 'creator';
+  ownerUid?: string;
+  creatorName?: string;
   visibility?: 'public' | 'private' | 'hidden' | 'invite_only';
   logoUrl?: string;
   registrationType?: 'team' | 'individual';

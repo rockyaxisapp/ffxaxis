@@ -1,4 +1,5 @@
 import { apiRequest } from './apiClient';
+import type { MatchSummary } from '../types/matches';
 
 /**
  * Creators Matches service (app side) — talks to /api/creator-matches.
@@ -18,38 +19,25 @@ export interface CreatorMatchConfig {
   requireApproval: boolean;
 }
 
-export interface CreatorMatchSummary {
-  id: string;
-  title: string;
-  description?: string;
-  coverImageUrl?: string;
-  status: string;
-  competitionType?: string;
-  categoryName?: string;
-  classification?: string;
+/** Creator matches are full MatchSummary objects (same shape as the eSports/competitive feeds). */
+export type CreatorMatchSummary = MatchSummary & {
   ownerUid?: string;
   creatorName?: string;
-  registeredTeams?: number;
-  registeredPlayers?: number;
-  maxPlayers?: number | null;
-  schedule?: { matchDate?: string | null; startTime?: string };
-  config?: { team?: { players?: number }; teamMode?: string };
-  winner?: unknown;
-  createdAt?: string;
-}
+  classification?: string;
+};
 
 export async function fetchCreatorMatchConfig(): Promise<CreatorMatchConfig> {
   const data = await apiRequest<{ config: CreatorMatchConfig }>('/api/creator-matches/config');
   return data.config;
 }
 
-export async function fetchCreatorMatches(limit = 30): Promise<CreatorMatchSummary[]> {
-  const data = await apiRequest<{ matches: CreatorMatchSummary[] }>(`/api/creator-matches?limit=${limit}`);
+export async function fetchCreatorMatches(limit = 30): Promise<MatchSummary[]> {
+  const data = await apiRequest<{ matches: MatchSummary[] }>(`/api/creator-matches?limit=${limit}`);
   return data.matches ?? [];
 }
 
-export async function fetchMyCreatorMatches(): Promise<CreatorMatchSummary[]> {
-  const data = await apiRequest<{ matches: CreatorMatchSummary[] }>('/api/creator-matches/mine');
+export async function fetchMyCreatorMatches(): Promise<MatchSummary[]> {
+  const data = await apiRequest<{ matches: MatchSummary[] }>('/api/creator-matches/mine');
   return data.matches ?? [];
 }
 

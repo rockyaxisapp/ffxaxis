@@ -350,7 +350,7 @@ export function canLeaveMatch(match: { status: string; schedule: { matchDate: st
     return { allowed: false, reason: 'This match has already started or ended — you can no longer leave.' };
   }
   const start = matchStartMs(match);
-  if (start !== null && Date.now() > start - LEAVE_WINDOW_MS) {
+  if (start !== null && Date.now() >= start - LEAVE_WINDOW_MS) {
     return { allowed: false, reason: 'You can only leave before 60 minutes of the match start time.' };
   }
   return { allowed: true, reason: null };

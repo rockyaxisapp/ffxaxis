@@ -15,7 +15,7 @@ import {
 /* Classification, competition types, registration modes, visibility   */
 /* ------------------------------------------------------------------ */
 
-export const MatchClassificationSchema = z.enum(['esports', 'competitive']);
+export const MatchClassificationSchema = z.enum(['esports', 'competitive', 'creator']);
 export type MatchClassification = z.infer<typeof MatchClassificationSchema>;
 
 export const RegistrationTypeSchema = z.enum(['team', 'individual']);

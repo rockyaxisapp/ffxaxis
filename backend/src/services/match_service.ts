@@ -464,6 +464,8 @@ export interface MatchView {
   categoryColor: string;
   competitionType: string;
   classification: 'esports' | 'competitive' | 'creator';
+  ownerUid?: string;
+  creatorName?: string;
   visibility: 'public' | 'private' | 'hidden' | 'invite_only';
   logoUrl: string;
   registrationType: 'team' | 'individual';
@@ -533,11 +535,13 @@ function mapMatch(id: string, data: DocumentData, category: { name: string; colo
     categoryColor: category?.color ?? '',
     competitionType: str(data.competitionType, 'esports'),
     classification:
-      data.classification === 'competitive' || data.classification === 'esports'
-        ? (data.classification as 'esports' | 'competitive')
+      data.classification === 'competitive' || data.classification === 'esports' || data.classification === 'creator'
+        ? (data.classification as 'esports' | 'competitive' | 'creator')
         : str(data.competitionType, 'esports') === 'esports'
           ? 'esports'
           : 'competitive',
+    ownerUid: str(data.ownerUid) || str(data.createdBy) || undefined,
+    creatorName: str(data.creatorName) || undefined,
     visibility: ['public', 'private', 'hidden', 'invite_only'].includes(str(data.visibility))
       ? (str(data.visibility) as MatchView['visibility'])
       : 'public',

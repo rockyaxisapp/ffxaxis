@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { apiRequest } from '@/lib/api';
 import { AdminShell, Notice, PageHeader } from '@/lib/components';
+import { releaseCredentials, saveCredentials, saveMatchResult, setResultStatus, fetchAdminCredentials } from '@/lib/match-api';
 
 interface FieldCfg {
   enabled: boolean;
@@ -41,6 +42,53 @@ export default function CreatorMatchesAdminPage() {
   const [saving, setSaving] = useState(false);
   const [typesText, setTypesText] = useState('');
   const [uid, setUid] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [credRoomId, setCredRoomId] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+  const [credStatus, setCredStatus] = useState<{ hasCredentials: boolean; released: boolean; releaseAt: string | null } | null>(null);
+  const [winTitle, setWinTitle] = useState('');
+  const [winDesc, setWinDesc] = useState('');
+
+  const openManage = async (id: string) => {
+    if (openId === id) { setOpenId(null); return; }
+    setOpenId(id);
+    setCredStatus(null);
+    try {
+      const data = await fetchAdminCredentials(id);
+      setCredStatus(data.status as unknown as { hasCredentials: boolean; released: boolean; releaseAt: string | null });
+      setCredRoomId(data.credentials?.roomId ?? '');
+      setCredPassword(data.credentials?.roomPassword ?? '');
+    } catch {
+      setCredStatus(null);
+    }
+  };
+
+  const saveCreds = async (id: string) => {
+    if (!credRoomId.trim() || !credPassword.trim()) { setError('Enter Room ID and Password'); return; }
+    try {
+      await saveCredentials(id, { roomId: credRoomId.trim(), roomPassword: credPassword.trim(), releaseMode: 'manual', releaseAt: null, visible: false, note: '' });
+      setNotice('Credentials saved (not released)');
+      await openManage(id);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Save failed'); }
+  };
+
+  const releaseCreds = async (id: string) => {
+    try {
+      await releaseCredentials(id, 'Admin release');
+      setNotice('Credentials released');
+      setCredStatus((s) => (s ? { ...s, released: true } : s));
+    } catch (err) { setError(err instanceof Error ? err.message : 'Release failed'); }
+  };
+
+  const publishResult = async (id: string) => {
+    if (!winTitle.trim()) { setError('Enter a winner title'); return; }
+    try {
+      await saveMatchResult(id, { winner: { teamId: '', winnerName: winTitle.trim(), title: 'Champion', customTeamName: winTitle.trim(), description: winDesc.trim(), customTeamImage: '' }, runnerUpTeamId: '', thirdPlaceTeamId: '', notes: winDesc.trim(), media: [], disputeWindowHours: 48 });
+      await setResultStatus(id, 'publish', 'Admin published');
+      setNotice('Result published');
+      setWinTitle(''); setWinDesc('');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Publish failed'); }
+  };
 
   const load = useCallback(async () => {
     setError(null);
@@ -166,9 +214,28 @@ export default function CreatorMatchesAdminPage() {
               <div className="text-xs opacity-70">{m.status} · by {m.creatorName || m.ownerUid || '—'} · {m.registeredTeams ?? 0} teams / {m.registeredPlayers ?? 0} players</div>
             </div>
             <div className="flex gap-2">
+              <button className="btn-secondary btn-sm" onClick={() => void openManage(m.id)}>{openId === m.id ? 'Close' : 'Manage'}</button>
               <button className="btn-secondary btn-sm" onClick={() => void moderate(m.id, 'cancelled')}>Cancel</button>
               <button className="btn-secondary btn-sm" onClick={() => void moderate(m.id, 'archived')}>Archive</button>
             </div>
+            {openId === m.id ? (
+              <div className="mt-2 w-full space-y-2 rounded border border-white/10 p-3">
+                <div className="text-xs opacity-70">
+                  Credentials: {credStatus?.hasCredentials ? (credStatus.released ? `Released${credStatus.releaseAt ? ` ${new Date(credStatus.releaseAt).toLocaleString()}` : ''}` : 'Saved — not released') : 'Not added'}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input className="input" placeholder="Room ID" value={credRoomId} onChange={(e) => setCredRoomId(e.target.value)} />
+                  <input className="input" placeholder="Password" value={credPassword} onChange={(e) => setCredPassword(e.target.value)} />
+                  <button className="btn-secondary btn-sm" onClick={() => void saveCreds(m.id)}>Save credentials</button>
+                  <button className="btn-primary btn-sm" onClick={() => void releaseCreds(m.id)}>Release</button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input className="input" placeholder="Winner title" value={winTitle} onChange={(e) => setWinTitle(e.target.value)} />
+                  <input className="input" placeholder="Winner description" value={winDesc} onChange={(e) => setWinDesc(e.target.value)} />
+                  <button className="btn-primary btn-sm" onClick={() => void publishResult(m.id)}>Publish result</button>
+                </div>
+              </div>
+            ) : null}
           </div>
         ))}
       </div>
