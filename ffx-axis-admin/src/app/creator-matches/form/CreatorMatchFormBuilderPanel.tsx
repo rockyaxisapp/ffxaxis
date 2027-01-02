@@ -76,6 +76,54 @@ const STANDARD_FIELD_GROUPS = [
   { title: 'Players and schedule', keys: ['maxPlayers', 'maxTeams', 'matchDate', 'startTime', 'registrationClosesAt'] },
   { title: 'Rules and messages', keys: ['rulesText', 'announcement'] },
 ];
+const MATCH_TYPE_PRESETS: OptionItem[] = [
+  { id: 'battle_royale', label: 'Battle Royale (BR)', enabled: true, order: 0 },
+  { id: 'clash_squad', label: 'Clash Squad (CS)', enabled: true, order: 1 },
+  { id: 'lone_wolf', label: 'Lone Wolf', enabled: true, order: 2 },
+  { id: 'craftland', label: 'Craftland', enabled: true, order: 3 },
+];
+const FIELD_PRESETS = [
+  {
+    key: 'match_type',
+    label: 'Match type',
+    description: 'BR, CS, Lone Wolf, Craftland',
+    options: [
+      { value: 'battle_royale', label: 'Battle Royale (BR)', order: 0 },
+      { value: 'clash_squad', label: 'Clash Squad (CS)', order: 1 },
+      { value: 'lone_wolf', label: 'Lone Wolf', order: 2 },
+      { value: 'craftland', label: 'Craftland', order: 3 },
+    ],
+  },
+  {
+    key: 'entry_type',
+    label: 'Entry type',
+    description: 'Free, Paid, Giveaway',
+    options: [
+      { value: 'free_entry', label: 'Free Entry', order: 0 },
+      { value: 'paid_entry', label: 'Paid Entry', order: 1 },
+      { value: 'giveaway', label: 'Giveaway', order: 2 },
+    ],
+  },
+  {
+    key: 'participation',
+    label: 'Participation',
+    description: 'Solo, Duo, Squad',
+    options: [
+      { value: 'solo', label: 'Solo', order: 0 },
+      { value: 'duo', label: 'Duo', order: 1 },
+      { value: 'squad', label: 'Squad', order: 2 },
+    ],
+  },
+  {
+    key: 'yes_no',
+    label: 'Yes / No',
+    description: 'Two-choice answer',
+    options: [
+      { value: 'yes', label: 'Yes', order: 0 },
+      { value: 'no', label: 'No', order: 1 },
+    ],
+  },
+];
 
 const labelFor = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const optionValueForLabel = (label: string, fallback: string) =>
@@ -204,6 +252,30 @@ export function CreatorMatchFormBuilderPanel() {
     </div>
   );
   const setFields = (next: FieldDef[]) => setConfig({ ...config, formFields: next });
+  const addFieldPreset = (preset: (typeof FIELD_PRESETS)[number]) => {
+    if (fields.some((field) => field.key === preset.key)) {
+      setNotice(`${preset.label} preset is already in the form. Edit its field below.`);
+      return;
+    }
+    const id = `f_${Date.now().toString(36)}`;
+    setFields([
+      ...fields,
+      {
+        id,
+        key: preset.key,
+        label: preset.label,
+        description: '',
+        placeholder: '',
+        type: 'select',
+        required: false,
+        enabled: true,
+        order: fields.length,
+        options: preset.options.map((option) => ({ ...option })),
+      },
+    ]);
+    setError(null);
+    setNotice(`${preset.label} preset added. Save form settings to apply it.`);
+  };
 
   const addField = () => {
     const id = `f_${Date.now().toString(36)}`;
@@ -283,6 +355,18 @@ export function CreatorMatchFormBuilderPanel() {
       [next[index], next[target]] = [next[target]!, next[index]!];
       setList(next.map((item, order) => ({ ...item, order })));
     };
+    const addCommonMatchTypes = () => {
+      const missing = MATCH_TYPE_PRESETS.filter((preset) =>
+        !list.some((item) => item.id === preset.id || item.label.toLowerCase() === preset.label.toLowerCase()),
+      );
+      if (!missing.length) {
+        setNotice('All common match types are already available.');
+        return;
+      }
+      const startOrder = Math.max(-1, ...list.map((item) => item.order)) + 1;
+      setList([...list, ...missing.map((item, index) => ({ ...item, order: startOrder + index }))]);
+      setNotice('Common Free Fire match types added. Save form settings to keep them.');
+    };
     return (
       <div className="card space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -292,6 +376,12 @@ export function CreatorMatchFormBuilderPanel() {
           </div>
           <button className="btn-secondary btn-sm" onClick={() => setList([...list, { id: `opt_${Date.now().toString(36)}`, label: 'New option', enabled: true, order: list.length }])}>+ Add choice</button>
         </div>
+        {key === 'matchTypes' ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-raised p-3">
+            <p className="text-xs text-slate-300">Quick preset: Battle Royale, Clash Squad, Lone Wolf, and Craftland.</p>
+            <button className="btn-secondary btn-sm" onClick={addCommonMatchTypes}>Add common match types</button>
+          </div>
+        ) : null}
         {list.map((o, i) => (
           <div key={o.id} className="rounded-lg border border-border p-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -462,6 +552,26 @@ export function CreatorMatchFormBuilderPanel() {
             {(config.sharedFormFields ?? []).length} shared field(s) also appear here from Match Management → Field Definitions. Edit those shared fields there; they use the same stored values and versioning as admin matches.
           </p>
         ) : null}
+        <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
+          <h3 className="text-sm font-bold text-primaryBright">Quick field presets</h3>
+          <p className="mt-1 text-xs text-slate-400">Add a ready-made dropdown instead of entering each choice yourself. Edit or remove it below.</p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {FIELD_PRESETS.map((preset) => {
+              const added = fields.some((field) => field.key === preset.key);
+              return (
+                <button
+                  key={preset.key}
+                  className="rounded-lg border border-border bg-raised p-3 text-left hover:border-primary disabled:cursor-default disabled:opacity-70"
+                  disabled={added}
+                  onClick={() => addFieldPreset(preset)}
+                >
+                  <span className="block text-sm font-semibold">{added ? `Added: ${preset.label}` : `+ ${preset.label}`}</span>
+                  <span className="mt-1 block text-xs text-slate-400">{preset.description}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         {fields.slice().sort((a, b) => a.order - b.order).map((f) => (
           <div key={f.id} className="rounded-lg border border-border p-3">
             <div className="grid items-center gap-2 sm:grid-cols-[minmax(150px,1fr)_minmax(150px,0.8fr)_auto_auto_auto]">
@@ -478,7 +588,9 @@ export function CreatorMatchFormBuilderPanel() {
               </div>
             </div>
             <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-slate-400">Optional details, validation, and choices</summary>
+              <summary className="cursor-pointer text-xs text-slate-400">
+                {SELECTION_TYPES.includes(f.type) ? `Edit choices (${f.options.length}) and optional settings` : 'Optional details and validation'}
+              </summary>
               <div className="mt-2 space-y-2">
               <input className="input" aria-label="Internal field key" placeholder="Internal key (leave unchanged unless needed)" value={f.key} onChange={(e) => updateField(f.id, { key: e.target.value })} />
               <div className="flex flex-wrap gap-2">
