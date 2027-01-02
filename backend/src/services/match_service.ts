@@ -27,6 +27,13 @@ import {
   BUILT_IN_SECTIONS,
 } from './match_config_engine.js';
 import type {
+  ConditionalRule,
+  ConditionalCondition,
+  ConditionalAction,
+  FieldDependency,
+  FieldDependencyMode,
+} from './match_config_engine.js';
+import type {
   CreateMatchSchema,
   UpdateMatchSchema,
   MatchCategoryInputSchema,
@@ -316,6 +323,9 @@ export interface FieldDefinitionsView {
   version: number;
   sections: SectionView[];
   fields: FieldDefinitionView[];
+  conditionalRules: ConditionalRule[];
+  dependencies: FieldDependency[];
+  preserveHiddenValues: boolean;
   updatedAt: string | null;
 }
 
@@ -344,6 +354,9 @@ function mapFieldDefinitions(data: DocumentData): FieldDefinitionsView {
     version: num(data.version) ?? 1,
     sections: sections.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     fields: fields.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    conditionalRules: Array.isArray(data.conditionalRules) ? (data.conditionalRules as ConditionalRule[]) : [],
+    dependencies: Array.isArray(data.dependencies) ? (data.dependencies as FieldDependency[]) : [],
+    preserveHiddenValues: Boolean(data.preserveHiddenValues ?? true),
     updatedAt: toIso(data.updatedAt),
   };
 }
@@ -425,14 +438,76 @@ export async function saveFieldDefinitions(actor: MatchActor, input: SaveFieldDe
     });
   }
 
+  // ---- conditional rules / dependencies / hidden-value policy ----
+  const knownFieldIds = new Set(fields.map((f) => f.id));
+  const knownOptions = new Map<string, string[]>();
+  for (const f of fields) {
+    const set = new Set<string>();
+    for (const opt of f.options) {
+      set.add(opt.value);
+      set.add(opt.label);
+    }
+    knownOptions.set(f.id, [...set]);
+  }
+  const rawRules = Array.isArray(input.conditionalRules) ? input.conditionalRules : [];
+  const conditionalRules: ConditionalRule[] = [];
+  const ruleIds = new Set<string>();
+  for (const r of rawRules) {
+    let id = r.id;
+    if (!id || ruleIds.has(id)) {
+      let i = conditionalRules.length + 1;
+      while (ruleIds.has(`rule_${i}`)) i += 1;
+      id = `rule_${i}`;
+    }
+    ruleIds.add(id);
+    const rawConds = Array.isArray(r.conditions) ? [...r.conditions] : [];
+    // If nested groups exist (value is non-primitive), recursively sanitize them too.
+    const sanitize = (cs: ConditionalCondition[]): ConditionalCondition[] => cs.map((c) => {
+      if (c.value !== null && typeof c.value === 'object') {
+        const g = c as unknown as { kind?: string; conditions?: ConditionalCondition[] };
+        if (Array.isArray(g.conditions)) {
+          return { ...c, conditions: sanitize(g.conditions) } as ConditionalCondition;
+        }
+      }
+      return c;
+    });
+    const conditions = sanitize(rawConds);
+    const targets = (Array.isArray(r.targetFields) ? r.targetFields : []).filter((t) => knownFieldIds.has(t));
+    if (!targets.length) continue;
+    conditionalRules.push({
+      id,
+      name: r.name ?? '',
+      enabled: r.enabled !== false,
+      logic: r.logic === 'or' ? 'or' : 'and',
+      conditions,
+      targets: targets.map((t) => ({ fieldId: t, action: 'show' as ConditionalAction })),
+      action: (r.action ?? 'show') as ConditionalAction,
+      actionValue: r.actionValue,
+    });
+  }
+  const rawDeps = Array.isArray(input.dependencies) ? input.dependencies : [];
+  const dependencies: FieldDependency[] = rawDeps
+    .filter((d) => knownFieldIds.has(d.fieldId) && knownFieldIds.has(d.sourceFieldId) && d.fieldId !== d.sourceFieldId)
+    .map((d) => ({
+      fieldId: d.fieldId,
+      sourceFieldId: d.sourceFieldId,
+      mode: (d.mode ?? 'filterOptions') as FieldDependencyMode,
+      optionsByValue: d.optionsByValue ?? {},
+      enabledByValue: d.enabledByValue ?? {},
+    }));
+  const preserveHiddenValues = Boolean(input.preserveHiddenValues);
+
   await d.collection(MATCH.fieldDefVersions).doc().set({
     version,
     sections,
     fields,
+    conditionalRules,
+    dependencies,
+    preserveHiddenValues,
     savedBy: actor.uid,
     savedAt: FieldValue.serverTimestamp(),
   });
-  await ref.set({ version, sections, fields, updatedAt: FieldValue.serverTimestamp() });
+  await ref.set({ version, sections, fields, conditionalRules, dependencies, preserveHiddenValues, updatedAt: FieldValue.serverTimestamp() });
 
   // Re-validate values of existing matches against the new definitions only for
   // *newly required* fields? No: existing matches keep their stored values and never break.

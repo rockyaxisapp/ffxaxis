@@ -37,6 +37,78 @@ export const CustomFieldTypeSchema = z.enum([
 export type CustomFieldType = z.infer<typeof CustomFieldTypeSchema>;
 
 /* ------------------------------------------------------------------ */
+/* Shared Conditional Logic (used by Creator + Admin match forms)      */
+/* ------------------------------------------------------------------ */
+
+export const CONDITION_OPERATORS = [
+  'equals', 'not_equals', 'contains', 'not_contains', 'is_empty', 'is_not_empty',
+  'includes_any', 'includes_all',
+] as const;
+export type ConditionOperator = (typeof CONDITION_OPERATORS)[number];
+
+/** One leaf condition: field <operator> value. `value` may be a string, number, bool or string[]. */
+export const ConditionSchema = z
+  .object({
+    field: z.string().trim().min(1).max(64),
+    operator: z.enum(CONDITION_OPERATORS),
+    value: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).optional(),
+  })
+  .strict();
+
+/** Recursive AND/OR expression tree (supports nested groups). */
+export type ConditionExpr =
+  | { op: 'AND' | 'OR'; conditions: (ConditionExpr | { field: string; operator: ConditionOperator; value?: string | number | boolean | string[] })[] };
+
+export const ConditionExprSchema: z.ZodType<ConditionExpr> = z.lazy(() =>
+  z
+    .object({
+      op: z.enum(['AND', 'OR']),
+      conditions: z
+        .array(z.union([ConditionExprSchema, ConditionSchema]))
+        .min(1)
+        .max(50),
+    })
+    .strict(),
+) as z.ZodType<ConditionExpr>;
+
+export const RULE_ACTIONS = ['show', 'hide', 'require', 'optional', 'enable', 'disable'] as const;
+export type RuleActionType = (typeof RULE_ACTIONS)[number];
+
+export const RuleActionSchema = z
+  .object({
+    type: z.enum(RULE_ACTIONS),
+    /** Target field keys this action applies to. */
+    targets: z.array(z.string().trim().min(1).max(64)).min(1).max(60),
+  })
+  .strict();
+
+/** A conditional rule: WHEN <expr> THEN <actions>. */
+export const ConditionalRuleSchema = z
+  .object({
+    id: z.string().trim().min(1).max(64).optional(),
+    name: z.string().trim().max(80).default(''),
+    enabled: z.boolean().default(true),
+    /** The condition tree (nested AND/OR). */
+    when: ConditionExprSchema,
+    actions: z.array(RuleActionSchema).min(1).max(30),
+  })
+  .strict();
+export type ConditionalRule = z.infer<typeof ConditionalRuleSchema>;
+
+/** Dependent-field option filter: selecting value(s) in `sourceField` filters `targetField` options to `allowed`. */
+export const FieldDependencySchema = z
+  .object({
+    sourceField: z.string().trim().min(1).max(64),
+    /** Conditions on the source value that enable this mapping. */
+    whenValue: z.union([z.string(), z.array(z.string())]),
+    targetField: z.string().trim().min(1).max(64),
+    /** Allowed option values for the target when the condition matches. */
+    allowed: z.array(z.string()).max(60),
+  })
+  .strict();
+export type FieldDependency = z.infer<typeof FieldDependencySchema>;
+
+/* ------------------------------------------------------------------ */
 /* Custom field definitions (stored separately from match values)      */
 /* ------------------------------------------------------------------ */
 
@@ -521,6 +593,10 @@ export const SaveFieldDefinitionsSchema = z
     sections: z.array(CustomSectionSchema).max(40),
     fields: z.array(CustomFieldDefinitionSchema).max(120),
     version: z.number().int().min(1).optional(),
+    /** Shared conditional logic rules (admin matches). */
+    conditionalRules: z.array(ConditionalRuleSchema).max(120).optional(),
+    dependencies: z.array(FieldDependencySchema).max(60).optional(),
+    preserveHiddenValues: z.boolean().default(false),
   })
   .strict();
 
@@ -584,6 +660,59 @@ export const CREATOR_FORM_FIELDS = [
 ] as const;
 export type CreatorFormField = (typeof CREATOR_FORM_FIELDS)[number];
 
+/** Supported dynamic creator-form field types. */
+export const CREATOR_FIELD_TYPES = [
+  'text', 'number', 'textarea', 'select', 'single_choice', 'multi_choice',
+  'date', 'time', 'datetime', 'image_upload', 'video_upload', 'image_url', 'video_url', 'toggle',
+] as const;
+export type CreatorFieldType = (typeof CREATOR_FIELD_TYPES)[number];
+
+/** One option of a selection-type field. */
+export const CreatorFieldOptionSchema = z
+  .object({
+    value: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(80),
+    order: z.number().int().min(0).max(999).default(0),
+  })
+  .strict();
+
+/**
+ * A dynamic creator-form field defined by an admin (fully DB-driven, no code
+ * changes needed to add/rename/enable/reorder a field).
+ */
+export const CreatorFieldDefSchema = z
+  .object({
+    id: z.string().trim().min(1).max(64),
+    /** Stable key used to store the creator's value (e.g. entryType). */
+    key: z.string().trim().min(1).max(64),
+    label: z.string().trim().min(1).max(80),
+    description: z.string().trim().max(240).default(''),
+    placeholder: z.string().trim().max(120).default(''),
+    type: z.enum(CREATOR_FIELD_TYPES),
+    required: z.boolean().default(false),
+    enabled: z.boolean().default(true),
+    order: z.number().int().min(0).max(999).default(0),
+    options: z.array(CreatorFieldOptionSchema).max(60).default([]),
+    defaultValue: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).optional(),
+    /** Optional numeric bounds for `number` (e.g. max participants). */
+    min: z.number().optional(),
+    max: z.number().optional(),
+    /** Maps this custom field to a built-in match property (e.g. 'maxPlayers'). */
+    mapTo: z.string().trim().max(40).optional(),
+  })
+  .strict();
+export type CreatorFieldDef = z.infer<typeof CreatorFieldDefSchema>;
+
+/** Simple list item used for game-config lists (matchTypes / maps / gameModes). */
+export const CreatorOptionSchema = z
+  .object({
+    id: z.string().trim().min(1).max(40),
+    label: z.string().trim().min(1).max(60),
+    enabled: z.boolean().default(true),
+    order: z.number().int().min(0).max(999).default(0),
+  })
+  .strict();
+
 /** Admin configuration for the Creators Matches creation form (dynamic). */
 export const CreatorFieldConfigSchema = z
   .object({
@@ -599,10 +728,22 @@ export const CreatorMatchConfigSchema = z
     enabled: z.boolean().default(true),
     /** Competition types creators may pick (e.g. fun, giveaway, custom). */
     allowedTypes: z.array(z.string().trim().min(2).max(40)).max(20).default(['fun', 'giveaway']),
-    /** Per-field config: enabled / required / custom label. Keys = CREATOR_FORM_FIELDS. */
+    /** Per-built-in-field config: enabled / required / custom label. */
     fields: z.record(z.string(), CreatorFieldConfigSchema).default({}),
+    /** Dynamic admin-defined custom fields (the form builder). */
+    formFields: z.array(CreatorFieldDefSchema).max(80).optional(),
+    /** Game config lists (admin-editable, not hardcoded). */
+    matchTypes: z.array(CreatorOptionSchema).max(30).optional(),
+    maps: z.array(CreatorOptionSchema).max(40).optional(),
+    gameModes: z.array(CreatorOptionSchema).max(30).optional(),
     /** Whether creator matches need admin approval before going live. */
     requireApproval: z.boolean().default(false),
+    /** Conditional logic rules (WHEN ... THEN show/hide/require/...). */
+    conditionalRules: z.array(ConditionalRuleSchema).max(120).optional(),
+    /** Dependent option filters (one field controls another's options). */
+    dependencies: z.array(FieldDependencySchema).max(60).optional(),
+    /** When a field is hidden by rules, keep its value as draft (true) or clear it (false). */
+    preserveHiddenValues: z.boolean().default(false),
   })
   .partial()
   .strict();
@@ -618,7 +759,13 @@ export const CreatorMatchInputSchema = z
     title: z.string().trim().min(3).max(120).optional(),
     description: z.string().trim().max(4000).optional(),
     coverImageUrl: z.string().trim().max(1000).optional(),
+    /** Banner media type: image or video. */
+    bannerMediaType: z.enum(['image', 'video']).optional(),
+    /** Banner video URL (when bannerMediaType === 'video'). */
+    videoUrl: z.string().trim().max(1000).optional(),
     competitionType: z.string().trim().min(2).max(40).optional(),
+    /** Game-specific type (BR, CS, Lone Wolf, Craftland, custom). */
+    matchType: z.string().trim().max(40).optional(),
     gameMode: z.string().trim().max(40).optional(),
     map: z.string().trim().max(40).optional(),
     teamMode: z.string().trim().max(40).optional(),
@@ -633,6 +780,8 @@ export const CreatorMatchInputSchema = z
     registrationClosesAt: z.string().trim().max(40).optional(),
     rulesText: z.string().trim().max(4000).optional(),
     announcement: z.string().trim().max(500).optional(),
+    /** Values for the admin-defined dynamic fields, keyed by field `key`. */
+    customValues: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 

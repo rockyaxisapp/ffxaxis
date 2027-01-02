@@ -12,11 +12,51 @@ export interface CreatorFieldConfig {
   label?: string;
 }
 
+export interface CreatorFieldOption { value: string; label: string; order: number }
+export interface CreatorFieldDef {
+  id: string;
+  key: string;
+  label: string;
+  description: string;
+  placeholder: string;
+  type: string;
+  required: boolean;
+  enabled: boolean;
+  order: number;
+  options: CreatorFieldOption[];
+  defaultValue?: string | number | boolean | string[];
+  min?: number;
+  max?: number;
+  mapTo?: string;
+}
+export interface CreatorOption { id: string; label: string; enabled: boolean; order: number }
+
 export interface CreatorMatchConfig {
   enabled: boolean;
   allowedTypes: string[];
   fields: Record<string, CreatorFieldConfig>;
+  formFields?: CreatorFieldDef[];
+  matchTypes?: CreatorOption[];
+  maps?: CreatorOption[];
+  gameModes?: CreatorOption[];
   requireApproval: boolean;
+}
+
+/** Upload an image or video for a creator match (returns the stored URL + kind). */
+export async function uploadCreatorMedia(file: { uri: string; name: string; type: string }): Promise<{ url: string; kind: 'image' | 'video' }> {
+  const base = (await import('./apiClient')).getApiBaseUrl();
+  const token = (await import('./apiClient')).getSessionToken();
+  const form = new FormData();
+  // React Native FormData file format
+  form.append('file', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+  const res = await fetch(`${base}/api/creator-matches/uploads`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}`, Accept: 'application/json' } : { Accept: 'application/json' },
+    body: form,
+  });
+  const payload = (await res.json().catch(() => null)) as { ok?: boolean; data?: { attachment: { url: string; kind: 'image' | 'video' } }; error?: { message?: string } } | null;
+  if (!res.ok || !payload?.ok || !payload.data) throw new Error(payload?.error?.message ?? 'Upload failed');
+  return { url: payload.data.attachment.url, kind: payload.data.attachment.kind };
 }
 
 /** Creator matches are full MatchSummary objects (same shape as the eSports/competitive feeds). */

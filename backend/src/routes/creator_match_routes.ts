@@ -1,7 +1,15 @@
 import { Router } from 'express';
+import multer from 'multer';
+import { v2 as cloudinary } from 'cloudinary';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { asyncHandler } from '../lib/async_handler.js';
 import { ApiError } from '../lib/errors.js';
+import { getEnv } from '../lib/env.js';
+import { isCloudinaryConfigured } from '../lib/media.js';
 import { requireAdmin, requireSession } from '../middleware/auth.js';
 import {
   CreatorMatchConfigSchema,
@@ -55,6 +63,62 @@ creatorMatchRouter.get(
 /* ------------------------------------------------------------------ */
 
 creatorMatchRouter.use(requireSession);
+
+/* Async media upload for creator matches (banner image/video, dynamic media fields). */
+const creatorUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!file.mimetype.startsWith('image/') && !file.mimetype.startsWith('video/')) {
+      cb(new ApiError(400, 'invalid_file_type', 'Only image or video uploads are allowed'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+/** POST /api/creator-matches/uploads — upload an image/video for a creator match. */
+creatorMatchRouter.post(
+  '/uploads',
+  creatorUpload.single('file'),
+  asyncHandler(async (req, res) => {
+    const file = req.file;
+    if (!file) throw new ApiError(400, 'file_required', 'Attach an image or video as `file`');
+    const kind: 'image' | 'video' = file.mimetype.startsWith('video/') ? 'video' : 'image';
+    const name = file.originalname || `${kind} attachment`;
+    if (!isCloudinaryConfigured()) {
+      const uploadsRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'uploads', 'creator-matches');
+      mkdirSync(uploadsRoot, { recursive: true });
+      const extension = extname(file.originalname || '').toLowerCase();
+      const safeExtension = /^\.(jpe?g|png|webp|gif|avif|heic|heif|mp4|mov|webm|m4v|3gp)$/.test(extension)
+        ? extension
+        : kind === 'video'
+          ? '.mp4'
+          : '.jpg';
+      const filename = `${Date.now()}_${randomUUID().slice(0, 8)}${safeExtension}`;
+      writeFileSync(join(uploadsRoot, filename), file.buffer);
+      res.status(201).json({ ok: true, data: { attachment: { url: `${req.protocol}://${req.get('host')}/uploads/creator-matches/${filename}`, kind, name, size: file.buffer.length } } });
+      return;
+    }
+    const env = getEnv();
+    if (env.CLOUDINARY_URL) cloudinary.config({ secure: true });
+    else cloudinary.config({ cloud_name: env.CLOUDINARY_CLOUD_NAME, api_key: env.CLOUDINARY_API_KEY, api_secret: env.CLOUDINARY_API_SECRET, secure: true });
+    const uploaded = await new Promise<{ secure_url: string; bytes: number }>((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        { folder: 'ffx-axis/creator-matches', resource_type: kind === 'video' ? 'video' : 'image' },
+        (error, result) => {
+          if (error || !result) {
+            reject(new ApiError(502, 'upload_failed', 'Upload failed'));
+            return;
+          }
+          resolve({ secure_url: result.secure_url, bytes: result.bytes });
+        },
+      );
+      stream.end(file.buffer);
+    });
+    res.status(201).json({ ok: true, data: { attachment: { url: uploaded.secure_url, kind, name, size: uploaded.bytes } } });
+  }),
+);
 
 /** GET /api/creator-matches/mine — creator's own matches. */
 creatorMatchRouter.get(

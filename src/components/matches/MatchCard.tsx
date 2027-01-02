@@ -128,11 +128,23 @@ export function MatchCard({
     >
       {/* Cover */}
       <View style={styles.cover}>
-        {match.coverImageUrl ? (
-          <Image source={{ uri: match.coverImageUrl }} style={styles.coverImg} />
-        ) : (
-          <LinearGradient colors={['rgba(56, 182, 255, 0.35)', 'rgba(13, 19, 31, 0.95)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.coverImg} />
-        )}
+        {(() => {
+          const cfg = match.config as unknown as { bannerMediaType?: string } | undefined;
+          const isVideoBanner = cfg?.bannerMediaType === 'video' && Boolean(match.videoUrl);
+          if (isVideoBanner) {
+            return (
+              <View style={[styles.coverImg, { backgroundColor: 'rgba(13,19,31,0.95)', alignItems: 'center', justifyContent: 'center' }]}>
+                <Ionicons name="play-circle" size={44} color={colors.white} />
+                <Text style={{ color: colors.white, fontSize: 10, marginTop: 4, fontWeight: '700' }}>VIDEO BANNER</Text>
+              </View>
+            );
+          }
+          return match.coverImageUrl ? (
+            <Image source={{ uri: match.coverImageUrl }} style={styles.coverImg} />
+          ) : (
+            <LinearGradient colors={['rgba(56, 182, 255, 0.35)', 'rgba(13, 19, 31, 0.95)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.coverImg} />
+          );
+        })()}
         <LinearGradient colors={['rgba(5,7,13,0.05)', 'rgba(5,7,13,0.9)']} style={styles.coverScrim} />
         <View style={styles.coverTop}>
           <View style={[styles.statusPill, { borderColor: `${statusColor}88`, backgroundColor: `${statusColor}22` }]}>

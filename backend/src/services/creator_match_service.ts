@@ -11,6 +11,7 @@ import type { CreateMatchInput, MatchResultInput } from '../schemas/match_schema
 import { adminSaveResult, adminSetResultStatus, adminGetResult } from './match_result_report_service.js';
 import { getMatchView, setMatchStatus, updateMatch, type MatchView } from './match_service.js';
 import { listMatchRegistrations } from './match_registration_service.js';
+import { resolveFieldStates } from '../lib/match_form_engine.js';
 
 /**
  * Creators Matches — any registered FFx Axis user can host their own match.
@@ -26,12 +27,63 @@ import { listMatchRegistrations } from './match_registration_service.js';
 
 const CREATOR_CONFIG_DOC = 'creatorMatchConfig';
 
+export interface CreatorOption { id: string; label: string; enabled: boolean; order: number }
+export interface CreatorFieldOption { value: string; label: string; order: number }
+export interface CreatorFieldDef {
+  id: string;
+  key: string;
+  label: string;
+  description: string;
+  placeholder: string;
+  type: string;
+  required: boolean;
+  enabled: boolean;
+  order: number;
+  options: CreatorFieldOption[];
+  defaultValue?: string | number | boolean | string[];
+  min?: number;
+  max?: number;
+  mapTo?: string;
+}
+
 export interface CreatorMatchConfig {
   enabled: boolean;
   allowedTypes: string[];
   fields: Record<string, { enabled: boolean; required: boolean; label?: string }>;
+  /** Admin-defined dynamic form fields (form builder). */
+  formFields?: CreatorFieldDef[];
+  /** Admin-editable game configuration lists. */
+  matchTypes?: CreatorOption[];
+  maps?: CreatorOption[];
+  gameModes?: CreatorOption[];
+  /** Conditional logic rules (shared engine). */
+  conditionalRules?: import('../lib/match_form_engine.js').ConditionalRule[];
+  /** Dependent option filters. */
+  dependencies?: import('../lib/match_form_engine.js').FieldDependency[];
+  /** keep hidden field values as draft (true) or drop them (false) */
+  preserveHiddenValues?: boolean;
   requireApproval: boolean;
 }
+
+/** Sensible default game-config lists (admin can edit/add/disable at any time). */
+export const DEFAULT_MATCH_TYPES: CreatorOption[] = [
+  { id: 'br', label: 'Battle Royale (BR)', enabled: true, order: 0 },
+  { id: 'cs', label: 'Clash Squad (CS)', enabled: true, order: 1 },
+  { id: 'lone_wolf', label: 'Lone Wolf', enabled: true, order: 2 },
+  { id: 'craftland', label: 'Craftland', enabled: true, order: 3 },
+];
+export const DEFAULT_MAPS: CreatorOption[] = [
+  { id: 'bermuda', label: 'Bermuda', enabled: true, order: 0 },
+  { id: 'purgatory', label: 'Purgatory', enabled: true, order: 1 },
+  { id: 'kalahari', label: 'Kalahari', enabled: true, order: 2 },
+  { id: 'nexterra', label: 'Nexterra', enabled: true, order: 3 },
+  { id: 'solara', label: 'Solara', enabled: true, order: 4 },
+];
+export const DEFAULT_GAME_MODES: CreatorOption[] = [
+  { id: 'solo', label: 'Solo', enabled: true, order: 0 },
+  { id: 'duo', label: 'Duo', enabled: true, order: 1 },
+  { id: 'squad', label: 'Squad', enabled: true, order: 2 },
+];
 
 export const DEFAULT_CREATOR_FIELDS: Record<string, { enabled: boolean; required: boolean; label?: string }> = {
   title: { enabled: true, required: true, label: 'Match title' },
@@ -75,16 +127,67 @@ export function validateCreatorInput(
   if (!config.allowedTypes.includes(type)) {
     return { code: 'invalid_type', message: `Match type "${type}" is not allowed for creator matches.` };
   }
+  // Dynamic admin-defined form fields validation — respecting conditional rules.
+  const formFields = config.formFields ?? [];
+  const customValues = (input.customValues && typeof input.customValues === 'object' ? input.customValues : {}) as Record<string, unknown>;
+  const states = resolveFieldStates(
+    formFields.map((f) => ({ key: f.key, required: f.required, enabled: f.enabled })),
+    config.conditionalRules,
+    { ...input, ...customValues },
+  );
+  for (const f of formFields) {
+    const s = states[f.key];
+    const value = customValues[f.key];
+    const empty = value === undefined || value === null || (typeof value === 'string' && value.trim() === '') || (Array.isArray(value) && value.length === 0);
+    // Hidden / disabled (by rule or config) → skip validation (and don't require it).
+    if (!s || !s.visible || !s.enabled) continue;
+    if (f.enabled === false) continue;
+    if (s.required && empty) return { code: 'field_required', message: `"${f.label}" is required.` };
+    if (empty) continue;
+    // Selection-type fields must use one of the configured options.
+    const optValues = (f.options ?? []).map((o) => o.value);
+    if (f.type === 'select' || f.type === 'single_choice') {
+      if (optValues.length > 0 && !optValues.includes(String(value))) {
+        return { code: 'invalid_option', message: `Invalid selection for "${f.label}".` };
+      }
+    }
+    if (f.type === 'multi_choice') {
+      const arr = Array.isArray(value) ? (value as unknown[]).map(String) : [String(value)];
+      if (optValues.length > 0 && arr.some((v) => !optValues.includes(v))) {
+        return { code: 'invalid_option', message: `Invalid selection for "${f.label}".` };
+      }
+    }
+    if (f.type === 'number' && typeof value !== 'number' && Number.isNaN(Number(value))) {
+      return { code: 'invalid_number', message: `"${f.label}" must be a number.` };
+    }
+    if (f.type === 'number' && f.min !== undefined && Number(value) < f.min) {
+      return { code: 'out_of_range', message: `"${f.label}" must be at least ${f.min}.` };
+    }
+    if (f.type === 'number' && f.max !== undefined && Number(value) > f.max) {
+      return { code: 'out_of_range', message: `"${f.label}" must be at most ${f.max}.` };
+    }
+  }
   return null;
 }
 
 export async function getCreatorMatchConfig(): Promise<CreatorMatchConfig> {
   const snap = await db().collection('matchSettings').doc(CREATOR_CONFIG_DOC).get().catch(() => null);
   const d = (snap?.exists ? snap.data() : {}) ?? {};
+  const sortOpts = (list: unknown, fallback: CreatorOption[]): CreatorOption[] => {
+    if (!Array.isArray(list) || list.length === 0) return fallback;
+    return (list as CreatorOption[]).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  };
   return {
     enabled: d.enabled !== false,
     allowedTypes: Array.isArray(d.allowedTypes) && d.allowedTypes.length > 0 ? d.allowedTypes : ['fun', 'giveaway'],
     fields: { ...DEFAULT_CREATOR_FIELDS, ...(d.fields ?? {}) },
+    formFields: Array.isArray(d.formFields) ? (d.formFields as CreatorFieldDef[]) : [],
+    matchTypes: sortOpts(d.matchTypes, DEFAULT_MATCH_TYPES),
+    maps: sortOpts(d.maps, DEFAULT_MAPS),
+    gameModes: sortOpts(d.gameModes, DEFAULT_GAME_MODES),
+    conditionalRules: Array.isArray(d.conditionalRules) ? d.conditionalRules : [],
+    dependencies: Array.isArray(d.dependencies) ? d.dependencies : [],
+    preserveHiddenValues: d.preserveHiddenValues === true,
     requireApproval: d.requireApproval === true,
   };
 }
@@ -95,6 +198,13 @@ export async function setCreatorMatchConfig(patch: Partial<CreatorMatchConfig>):
   if (patch.enabled !== undefined) update.enabled = patch.enabled;
   if (patch.allowedTypes !== undefined) update.allowedTypes = patch.allowedTypes;
   if (patch.fields !== undefined) update.fields = { ...DEFAULT_CREATOR_FIELDS, ...patch.fields };
+  if (patch.formFields !== undefined) update.formFields = patch.formFields;
+  if (patch.matchTypes !== undefined) update.matchTypes = patch.matchTypes;
+  if (patch.maps !== undefined) update.maps = patch.maps;
+  if (patch.gameModes !== undefined) update.gameModes = patch.gameModes;
+  if (patch.conditionalRules !== undefined) update.conditionalRules = patch.conditionalRules;
+  if (patch.dependencies !== undefined) update.dependencies = patch.dependencies;
+  if (patch.preserveHiddenValues !== undefined) update.preserveHiddenValues = patch.preserveHiddenValues;
   if (patch.requireApproval !== undefined) update.requireApproval = patch.requireApproval;
   await ref.set(update, { merge: true });
   return getCreatorMatchConfig();
@@ -168,12 +278,13 @@ export async function createCreatorMatch(
 
   const status = config.requireApproval ? 'draft' : 'active';
 
+  const bannerMediaType = input.bannerMediaType === 'video' ? 'video' : 'image';
   const createInput = {
     title: String(input.title ?? 'Creator Match').trim(),
     description: String(input.description ?? ''),
     coverImageUrl: String(input.coverImageUrl ?? ''),
     galleryUrls: [],
-    videoUrl: '',
+    videoUrl: bannerMediaType === 'video' ? String(input.videoUrl ?? '') : '',
     categoryId: 'creator',
     categoryName: 'Creators Matches',
     competitionType,
@@ -200,7 +311,10 @@ export async function createCreatorMatch(
     featuredOrder: 0,
     announcements: input.announcement ? [{ id: 'creator', title: 'Announcement', body: String(input.announcement), pinned: true }] : [],
     registrationEnabled: true,
-    config: { team: { players: teamPlayers }, gameMode: String(input.gameMode ?? ''), map: String(input.map ?? ''), teamMode },
+    config: { team: { players: teamPlayers }, gameMode: String(input.gameMode ?? ''), matchType: String(input.matchType ?? ''), map: String(input.map ?? ''), teamMode, bannerMediaType },
+    // Executor validates customValues against the ADMIN field definitions; the
+    // creator's admin-defined dynamic values are written separately after creation.
+    customValues: {},
   };
 
   // Reuse the existing match creation path with an elevated actor for the write,
@@ -214,6 +328,7 @@ export async function createCreatorMatch(
     creatorName: await displayName(creatorUid),
     categoryId: 'creator',
     categoryName: 'Creators Matches',
+    customValues: (input.customValues && typeof input.customValues === 'object') ? (input.customValues as Record<string, unknown>) : {},
     updatedAt: FieldValue.serverTimestamp(),
   });
   return (await getMatchView(match.id))!;
@@ -250,6 +365,20 @@ export async function updateCreatorMatch(creatorUid: string, matchId: string, in
   setIf('description', 'description');
   setIf('coverImageUrl', 'coverImageUrl');
   setIf('rulesText', 'rulesText');
+  setIf('videoUrl', 'videoUrl');
+  if (input.customValues !== undefined) {
+    patch.customValues = (input.customValues && typeof input.customValues === 'object') ? input.customValues : {};
+  }
+  if (input.matchType !== undefined || input.gameMode !== undefined || input.map !== undefined || input.bannerMediaType !== undefined) {
+    const m = await getMatchView(matchId);
+    patch.config = {
+      ...((m as unknown as { config?: Record<string, unknown> }).config ?? {}),
+      ...(input.matchType !== undefined ? { matchType: input.matchType } : {}),
+      ...(input.gameMode !== undefined ? { gameMode: input.gameMode } : {}),
+      ...(input.map !== undefined ? { map: input.map } : {}),
+      ...(input.bannerMediaType !== undefined ? { bannerMediaType: input.bannerMediaType } : {}),
+    };
+  }
   if (input.competitionType !== undefined) {
     if (!config.allowedTypes.includes(String(input.competitionType))) {
       throw new ApiError(400, 'invalid_type', 'That match type is not allowed for creator matches.');

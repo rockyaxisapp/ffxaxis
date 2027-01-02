@@ -35,6 +35,10 @@ export interface MatchConfig {
   voice: MatchConfigChoice | null;
   environment: MatchConfigChoice | null;
   event: Record<string, MatchConfigChoice | null>;
+  /** Creator matches: banner media type + game type. */
+  bannerMediaType?: 'image' | 'video' | string;
+  matchType?: string;
+  map?: string;
 }
 
 export interface MatchOrganizer {

@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 
 import { Card } from '../../components/ui';
 import { TabPage } from '../../components/PlaceholderScreen';
@@ -32,7 +33,6 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { icon: 'calendar-outline', label: 'eSports Matches', route: 'EsportsMatches' },
       { icon: 'ribbon-outline', label: 'Competitive Matches', route: 'CompetitiveMatches' },
       { icon: 'person-circle-outline', label: 'My Matches', route: 'MyMatches' },
-      { icon: 'people-circle-outline', label: 'Creators Matches', route: 'CreatorMatches' },
     ],
   },
   {
@@ -121,12 +121,36 @@ export default function AdvancedScreen() {
         <View style={styles.toolsIntro}>
           <View>
             <Text style={styles.sectionTitle}>Explore tools</Text>
-            <Text style={styles.sectionSubtitle}>Search players and discover who is nearby.</Text>
-          </View>
-          <View style={styles.comingSoonPill}>
-            <Text style={styles.comingSoonText}>NEARBY LIVE</Text>
+            <Text style={styles.sectionSubtitle}>Find players, matches and more.</Text>
           </View>
         </View>
+
+        <Pressable
+          onPress={() => navigation.navigate('CreatorMatches')}
+          style={({ pressed }) => [styles.creatorMatchesCard, pressed && styles.creatorMatchesPressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Open Creators Matches"
+          accessibilityHint="Browse matches hosted by FFx Axis players"
+        >
+          <LinearGradient
+            colors={['#174F83', '#26396F', '#39265E']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.creatorMatchesGradient}
+          >
+            <View style={styles.creatorMatchesIcon}>
+              <Ionicons name="people-circle-outline" size={27} color={colors.white} />
+            </View>
+            <View style={styles.creatorMatchesCopy}>
+              <Text style={styles.creatorMatchesEyebrow}>COMMUNITY TOURNAMENTS</Text>
+              <Text style={styles.creatorMatchesTitle}>Creators Matches</Text>
+              <Text style={styles.creatorMatchesSubtitle}>Join matches hosted by players</Text>
+            </View>
+            <View style={styles.creatorMatchesArrow}>
+              <Ionicons name="arrow-forward" size={18} color={colors.white} />
+            </View>
+          </LinearGradient>
+        </Pressable>
 
         {SHORTCUT_GROUPS.map((group) => (
           <View key={group.title} style={styles.group}>
@@ -288,13 +312,44 @@ const styles = StyleSheet.create({
   toolsIntro: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginTop: spacing.xs },
   sectionTitle: { color: colors.text, fontSize: typography.heading.fontSize, fontWeight: '800' },
   sectionSubtitle: { color: colors.textMuted, fontSize: typography.tiny.fontSize, marginTop: 2 },
-  comingSoonPill: {
-    borderRadius: radius.pill,
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
+  creatorMatchesCard: {
+    overflow: 'hidden',
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(107, 151, 255, 0.42)',
+    elevation: 3,
   },
-  comingSoonText: { color: colors.primaryBright, fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
+  creatorMatchesPressed: { opacity: 0.84, transform: [{ scale: 0.985 }] },
+  creatorMatchesGradient: {
+    minHeight: 100,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  creatorMatchesIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.13)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.17)',
+  },
+  creatorMatchesCopy: { flex: 1 },
+  creatorMatchesEyebrow: { color: '#A8D9FF', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
+  creatorMatchesTitle: { color: colors.white, fontSize: 16, fontWeight: '800', marginTop: 3 },
+  creatorMatchesSubtitle: { color: 'rgba(255,255,255,0.76)', fontSize: 11, fontWeight: '500', marginTop: 3 },
+  creatorMatchesArrow: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
   group: { gap: spacing.sm },
   groupTitle: { color: colors.textMuted, fontSize: typography.small.fontSize, fontWeight: '800', paddingLeft: 2 },
   toolCard: {

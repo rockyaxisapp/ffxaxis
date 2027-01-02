@@ -20,6 +20,7 @@ const NAV: { href: string; label: string; icon: string }[] = [
   { href: '/esports', label: 'Esports Teams', icon: '🏆' },
   { href: '/matches', label: 'Esports Matches', icon: '📅' },
   { href: '/creator-matches', label: 'Creators Matches', icon: '🎬' },
+  { href: '/creator-matches/form', label: 'Creator Form Builder', icon: '🧱' },
   { href: '/support', label: 'Support Inbox', icon: '🛟' },
   { href: '/overrides', label: 'Overrides', icon: '🧩' },
   { href: '/chats', label: 'Chats', icon: '💬' },

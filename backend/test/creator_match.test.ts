@@ -42,3 +42,43 @@ test('creator input: valid full input passes', () => {
   });
   assert.equal(ok, null);
 });
+
+/* -------- dynamic admin-defined form fields (form builder) -------- */
+
+const BASE_INPUT = {
+  title: 'T', description: 'D', competitionType: 'fun', registrationType: 'team', matchDate: '2027-01-01', startTime: '10:00',
+};
+
+const entryTypeField = {
+  id: 'f1', key: 'entryType', label: 'Entry Type', description: '', placeholder: '', type: 'select',
+  required: true, enabled: true, order: 0, options: [{ value: 'free', label: 'Free Entry', order: 0 }, { value: 'paid', label: 'Paid Entry', order: 1 }],
+};
+
+test('dynamic field: required dynamic field missing → field_required', () => {
+  const c = cfg({ formFields: [entryTypeField as never] });
+  const err = validateCreatorInput(c, { ...BASE_INPUT, customValues: {} });
+  assert.equal(err?.code, 'field_required');
+});
+
+test('dynamic field: invalid option rejected', () => {
+  const c = cfg({ formFields: [entryTypeField as never] });
+  const err = validateCreatorInput(c, { ...BASE_INPUT, customValues: { entryType: 'bogus' } });
+  assert.equal(err?.code, 'invalid_option');
+});
+
+test('dynamic field: valid option passes', () => {
+  const c = cfg({ formFields: [entryTypeField as never] });
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, customValues: { entryType: 'free' } }), null);
+});
+
+test('dynamic field: disabled custom field rejected if value supplied', () => {
+  const c = cfg({ formFields: [{ ...entryTypeField, enabled: false, required: false } as never] });
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, customValues: { entryType: 'free' } })?.code, 'field_disabled');
+});
+
+test('dynamic field: number min/max enforced', () => {
+  const numField = { id: 'f2', key: 'entryFee', label: 'Entry Fee', description: '', placeholder: '', type: 'number', required: false, enabled: true, order: 1, options: [], min: 0, max: 100 };
+  const c = cfg({ formFields: [numField as never] });
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, customValues: { entryFee: 500 } })?.code, 'out_of_range');
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, customValues: { entryFee: 50 } }), null);
+});
