@@ -141,7 +141,7 @@ export function formFromMatch(match: AdminMatch): MatchFormState {
     capacity: { ...emptyForm().capacity, ...(match.capacity ?? {}) },
     rulesText: match.rulesText,
     competitionType: match.competitionType || 'esports',
-    classification: match.classification ?? (match.competitionType === 'esports' ? 'esports' : 'competitive'),
+    classification: match.classification === 'esports' || match.competitionType === 'esports' ? 'esports' : 'competitive',
     visibility: match.visibility ?? 'public',
     registrationType: match.registrationType ?? 'team',
     approvalMode: match.approvalMode ?? 'auto',

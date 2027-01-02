@@ -177,6 +177,7 @@ matchAdminRouter.get(
   asyncHandler(async (req, res) => {
     const query = AdminMatchListQuerySchema.parse({
       status: req.query.status,
+      classification: req.query.classification,
       categoryId: req.query.categoryId,
       q: req.query.q,
       competitionType: req.query.competitionType,

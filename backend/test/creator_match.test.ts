@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { mapSharedCreatorFields, validateCreatorInput, DEFAULT_CREATOR_FIELDS } from '../src/services/creator_match_service.js';
 import type { CreatorMatchConfig } from '../src/services/creator_match_service.js';
-import { CreatorMatchConfigSchema, CreatorMatchInputSchema } from '../src/schemas/match_schemas.js';
+import { AdminMatchListQuerySchema, CreatorMatchConfigSchema, CreatorMatchInputSchema } from '../src/schemas/match_schemas.js';
 import { assertMatchCreationPermission, creatorMatchQuotaReached, mergeCustomValuesPreservingExisting } from '../src/services/match_service.js';
 
 function cfg(overrides: Partial<CreatorMatchConfig> = {}): CreatorMatchConfig {
@@ -15,6 +15,11 @@ function cfg(overrides: Partial<CreatorMatchConfig> = {}): CreatorMatchConfig {
     ...overrides,
   };
 }
+
+test('admin match list accepts creator classification and rejects unknown types', () => {
+  assert.equal(AdminMatchListQuerySchema.parse({ classification: 'creator' }).classification, 'creator');
+  assert.throws(() => AdminMatchListQuerySchema.parse({ classification: 'unknown' }));
+});
 
 test('creator input: required fields enforced', () => {
   const c = cfg();

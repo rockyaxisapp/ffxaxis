@@ -1188,6 +1188,7 @@ export interface AdminMatchPage extends MatchPage {
 
 export async function adminListMatches(filter: {
   status?: MatchStatus;
+  classification?: 'esports' | 'competitive' | 'creator';
   categoryId?: string;
   q?: string;
   competitionType?: string;
@@ -1196,12 +1197,13 @@ export async function adminListMatches(filter: {
 }): Promise<AdminMatchPage> {
   // Reads ALL matches + categories → short admin cache keyed by filter.
   const { TTL, cached } = await import('../lib/cache.js');
-  const key = `admin:matches:${filter.status ?? ''}:${filter.categoryId ?? ''}:${filter.q ?? ''}:${filter.competitionType ?? ''}:${filter.cursor ?? ''}:${filter.limit ?? 25}`;
+  const key = `admin:matches:${filter.status ?? ''}:${filter.classification ?? ''}:${filter.categoryId ?? ''}:${filter.q ?? ''}:${filter.competitionType ?? ''}:${filter.cursor ?? ''}:${filter.limit ?? 25}`;
   return cached(key, { ttl: TTL.ADMIN_LIST }, () => loadAdminListMatches(filter));
 }
 
 async function loadAdminListMatches(filter: {
   status?: MatchStatus;
+  classification?: 'esports' | 'competitive' | 'creator';
   categoryId?: string;
   q?: string;
   competitionType?: string;
@@ -1220,6 +1222,7 @@ async function loadAdminListMatches(filter: {
       if (filter.status) return m.status === filter.status;
       return m.status !== 'archived';
     })
+    .filter((m) => !filter.classification || m.classification === filter.classification)
     .filter((m) => !filter.categoryId || m.categoryId === filter.categoryId)
     .filter((m) => !filter.competitionType || m.competitionType === filter.competitionType)
     .filter((m) => {
@@ -1228,7 +1231,9 @@ async function loadAdminListMatches(filter: {
       return (
         m.title.toLowerCase().includes(needle) ||
         m.categoryName.toLowerCase().includes(needle) ||
-        str(m.organizer?.name).toLowerCase().includes(needle)
+        str(m.organizer?.name).toLowerCase().includes(needle) ||
+        str(m.creatorName).toLowerCase().includes(needle) ||
+        str(m.ownerUid).toLowerCase().includes(needle)
       );
     });
   matches.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));

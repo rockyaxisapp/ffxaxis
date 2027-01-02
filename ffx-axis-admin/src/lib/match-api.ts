@@ -103,7 +103,9 @@ export interface AdminMatch {
   categoryName: string;
   categoryColor: string;
   competitionType: string;
-  classification?: 'esports' | 'competitive';
+  classification?: 'esports' | 'competitive' | 'creator';
+  ownerUid?: string;
+  creatorName?: string;
   visibility?: 'public' | 'private' | 'hidden' | 'invite_only';
   registrationType?: 'team' | 'individual';
   approvalMode?: 'auto' | 'manual';
@@ -301,13 +303,22 @@ export function saveMatchFieldDefinitions(definitions: MatchDefinitions): Promis
   return apiRequest<{ definitions: MatchDefinitions }>(`${BASE}/field-definitions`, { method: 'PUT', body: { sections: definitions.sections, fields: definitions.fields, version: definitions.version } }).then((d) => d.definitions);
 }
 
-export function fetchMatchList(params: { status?: string; q?: string; categoryId?: string } = {}): Promise<{ matches: AdminMatch[]; total: number; nextCursor: string | null }> {
+export function fetchMatchList(params: { status?: string; classification?: AdminMatch['classification']; q?: string; categoryId?: string; cursor?: string; limit?: number } = {}): Promise<{ matches: AdminMatch[]; total: number; nextCursor: string | null }> {
   const q = new URLSearchParams();
   if (params.status) q.set('status', params.status);
+  if (params.classification) q.set('classification', params.classification);
   if (params.q) q.set('q', params.q);
   if (params.categoryId) q.set('categoryId', params.categoryId);
-  q.set('limit', '100');
+  if (params.cursor) q.set('cursor', params.cursor);
+  q.set('limit', String(params.limit ?? 100));
   return apiRequest(`${BASE}/matches?${q.toString()}`);
+}
+
+export function setCreatorMatchPermission(uid: string, allowed: boolean): Promise<{ uid: string; allowed: boolean }> {
+  return apiRequest(`/api/admin/creator-matches/users/${encodeURIComponent(uid)}/permission`, {
+    method: 'POST',
+    body: { allowed },
+  });
 }
 
 export function fetchAdminMatch(id: string): Promise<{ match: AdminMatch; registrations: { confirmed: MatchRegistration[]; waitlisted: MatchRegistration[]; cancelled: MatchRegistration[] }; credentials: MatchCredentialsStatus; result: MatchResultData | null; disputes: MatchDispute[]; audit: { id: string; action: string; reason: string; createdAt: string | null; adminEmail: string }[] }> {

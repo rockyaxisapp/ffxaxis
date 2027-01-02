@@ -132,6 +132,7 @@ export function MatchAdminDetail({
     try {
       const payload = buildPayload(form);
       delete payload.status;
+      if (match.classification === 'creator') delete payload.classification;
       await updateMatch(match.id, payload);
       setEditOpen(false);
       await refresh('Match updated');
@@ -165,7 +166,11 @@ export function MatchAdminDetail({
           <h2 className="text-xl font-extrabold">{match.title}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
             <StatusBadge status={match.status} />
+            <span className="badge bg-primary/10 text-primaryBright">
+              {match.classification === 'creator' ? 'Creator-hosted' : match.classification === 'competitive' ? 'Competitive' : 'eSports'}
+            </span>
             <span className="badge bg-primary/10 text-primaryBright">{match.categoryName}</span>
+            {match.classification === 'creator' ? <span>by {match.creatorName || match.ownerUid || 'Creator'}</span> : null}
             <span>
               {match.registeredTeams} teams · {match.registeredPlayers} players
             </span>

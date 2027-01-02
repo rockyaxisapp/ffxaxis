@@ -609,6 +609,7 @@ export const SaveFieldDefinitionsSchema = z
 export const AdminMatchListQuerySchema = z
   .object({
     status: MatchStatusSchema.optional(),
+    classification: z.enum(['esports', 'competitive', 'creator']).optional(),
     categoryId: z.string().trim().max(64).optional(),
     q: z.string().trim().max(80).optional(),
     competitionType: z.string().trim().max(40).optional(),

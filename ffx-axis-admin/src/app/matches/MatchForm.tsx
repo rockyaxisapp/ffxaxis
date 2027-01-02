@@ -246,22 +246,26 @@ export function MatchForm({
               ))}
             </select>
           </Field>
-          <Field label="Competition type" hint="eSports vs Competitive">
-            <select
-              className="input"
-              value={form.competitionType}
-              onChange={(e) => {
-                const value = e.target.value;
-                patch({ competitionType: value, classification: value === 'esports' ? 'esports' : 'competitive' });
-              }}
-            >
-              <option value="esports">eSports (Normal / MTN / HTN / True Adam / Nepal Best)</option>
-              {competitionTypes.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+          <Field label={match?.classification === 'creator' ? 'Creator match type' : 'Competition type'} hint={match?.classification === 'creator' ? 'Creator match classification is controlled by creator policy.' : 'eSports vs Competitive'}>
+            {match?.classification === 'creator' ? (
+              <input className="input" value={form.competitionType} readOnly />
+            ) : (
+              <select
+                className="input"
+                value={form.competitionType}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  patch({ competitionType: value, classification: value === 'esports' ? 'esports' : 'competitive' });
+                }}
+              >
+                <option value="esports">eSports (Normal / MTN / HTN / True Adam / Nepal Best)</option>
+                {competitionTypes.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </Field>
           <Field label="Visibility" hint="public / private / hidden / invite-only">
             <select className="input" value={form.visibility} onChange={(e) => patch({ visibility: e.target.value as MatchFormState['visibility'] })}>
