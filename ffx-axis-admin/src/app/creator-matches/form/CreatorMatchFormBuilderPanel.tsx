@@ -35,6 +35,14 @@ interface OptionItem {
   registrationType?: 'individual' | 'team';
   players?: number;
 }
+interface MatchOptionCatalog {
+  key: string;
+  label: string;
+  type: 'single' | 'multi';
+  options: { value: string; label: string }[];
+  allowCustom: boolean;
+  allowYesNo: boolean;
+}
 type ConditionOperator = 'equals' | 'not_equals' | 'contains' | 'not_contains' | 'is_empty' | 'is_not_empty' | 'includes_any' | 'includes_all';
 interface LeafCondition { field: string; operator: ConditionOperator; value?: string | number | boolean | string[] }
 interface ConditionExpr { op: 'AND' | 'OR'; conditions: (ConditionExpr | LeafCondition)[] }
@@ -54,6 +62,9 @@ interface Config {
   maps?: OptionItem[];
   gameModes?: OptionItem[];
   teamModes?: OptionItem[];
+  maxPlayerOptions?: number[];
+  matchSettings?: string[];
+  matchOptionCatalogs?: MatchOptionCatalog[];
   allowedBannerMediaTypes?: ('image' | 'video')[];
   maxMediaSizeMb?: number;
   conditionalRules?: ConditionalRule[];
@@ -71,8 +82,8 @@ const BUILDER_SECTIONS: { id: BuilderSection; label: string; description: string
 ];
 const STANDARD_FIELD_GROUPS = [
   { title: 'Match basics', keys: ['title', 'description', 'coverImageUrl'] },
-  { title: 'Game setup', keys: ['competitionType', 'matchType', 'map', 'teamMode', 'registrationType'] },
-  { title: 'Players and schedule', keys: ['maxPlayers', 'maxTeams', 'matchDate', 'startTime', 'registrationClosesAt'] },
+  { title: 'Game setup', keys: ['competitionType', 'matchType', 'map', 'teamMode'] },
+  { title: 'Players and schedule', keys: ['maxPlayers', 'maxTeams', 'matchDate', 'startTime', 'endTime', 'timezone', 'registrationClosesAt'] },
   { title: 'Rules and messages', keys: ['rulesText', 'announcement'] },
 ];
 const MATCH_TYPE_PRESETS: OptionItem[] = [
@@ -157,10 +168,31 @@ export function CreatorMatchFormBuilderPanel() {
       const matchTypes = options.some((option) => option.id === 'custom')
         ? options
         : [...options, { id: 'custom', label: 'Custom', enabled: true, order: options.length }];
-      const gameModeField = data.config.fields.matchType ?? data.config.fields.gameMode;
+      const mergeBuiltInAliases = (
+        primary: Config['fields'][string] | undefined,
+        alias: Config['fields'][string] | undefined,
+      ) => {
+        const preferred = primary ?? alias ?? { enabled: true, required: false };
+        const fallback = alias ?? preferred;
+        return {
+          ...fallback,
+          ...preferred,
+          enabled: (primary?.enabled ?? false) || (alias?.enabled ?? false),
+          required: (primary?.enabled !== false && primary?.required === true) ||
+            (alias?.enabled !== false && alias?.required === true),
+        };
+      };
+      const gameModeField = mergeBuiltInAliases(data.config.fields.matchType, data.config.fields.gameMode);
+      const teamModeField = mergeBuiltInAliases(data.config.fields.teamMode, data.config.fields.registrationType);
       setConfig({
         ...data.config,
-        fields: { ...data.config.fields, matchType: gameModeField, gameMode: gameModeField },
+        fields: {
+          ...data.config.fields,
+          matchType: gameModeField,
+          gameMode: gameModeField,
+          teamMode: teamModeField,
+          registrationType: teamModeField,
+        },
         formFields: data.config.formFields ?? [],
         sharedFormFields: data.config.sharedFormFields ?? [],
         sharedFieldKeys: data.config.sharedFieldKeys ?? [],
@@ -168,6 +200,9 @@ export function CreatorMatchFormBuilderPanel() {
         maps: data.config.maps ?? [],
         gameModes: matchTypes,
         teamModes: data.config.teamModes ?? [],
+        maxPlayerOptions: data.config.maxPlayerOptions ?? [20, 32, 48],
+        matchSettings: data.config.matchSettings ?? [],
+        matchOptionCatalogs: data.config.matchOptionCatalogs ?? [],
         allowedBannerMediaTypes: data.config.allowedBannerMediaTypes ?? ['image', 'video'],
         maxMediaSizeMb: data.config.maxMediaSizeMb ?? 25,
         conditionalRules: data.config.conditionalRules ?? [],
@@ -194,6 +229,8 @@ export function CreatorMatchFormBuilderPanel() {
           maps: config.maps ?? [],
           gameModes: config.matchTypes ?? [],
           teamModes: config.teamModes ?? [],
+          maxPlayerOptions: config.maxPlayerOptions ?? [20, 32, 48],
+          matchSettings: config.matchSettings ?? [],
           allowedBannerMediaTypes: config.allowedBannerMediaTypes ?? ['image', 'video'],
           maxMediaSizeMb: config.maxMediaSizeMb ?? 25,
           fields: config.fields,
@@ -220,16 +257,20 @@ export function CreatorMatchFormBuilderPanel() {
   }
 
   const fields = config.formFields ?? [];
-  const standardFieldKeys = new Set([...STANDARD_FIELD_GROUPS.flatMap((group) => group.keys), 'gameMode']);
+  const standardFieldKeys = new Set([...STANDARD_FIELD_GROUPS.flatMap((group) => group.keys), 'gameMode', 'registrationType']);
   const otherStandardFields = Object.entries(config.fields).filter(([key]) => !standardFieldKeys.has(key));
   const updateBuiltInField = (key: string, patch: Partial<Config['fields'][string]>) => {
-    const current = config.fields[key] ?? config.fields.matchType ?? config.fields.gameMode;
+    const current = config.fields[key] ?? config.fields.matchType ?? config.fields.gameMode ?? config.fields.teamMode ?? config.fields.registrationType;
     if (!current) return;
     const updated = { ...current, ...patch };
     const fields = { ...config.fields, [key]: updated };
     if (key === 'matchType' || key === 'gameMode') {
       fields.matchType = updated;
       fields.gameMode = updated;
+    }
+    if (key === 'teamMode' || key === 'registrationType') {
+      fields.teamMode = updated;
+      fields.registrationType = updated;
     }
     setConfig({ ...config, fields });
   };
@@ -328,6 +369,27 @@ export function CreatorMatchFormBuilderPanel() {
   };
   const ruleFields = [...Object.keys(config.fields), ...(config.sharedFieldKeys ?? []), ...fields.map((field) => field.key)];
   const rules = config.conditionalRules ?? [];
+  const creatorSettingCatalogs = (config.matchOptionCatalogs ?? [])
+    .filter((catalog) => !['gameMode', 'maps', 'team.mode'].includes(catalog.key));
+  const teamSettingPresets = [
+    { key: 'team.players', label: 'Players per team' },
+    { key: 'team.minLevel', label: 'Minimum player level' },
+    { key: 'team.spectators', label: 'Spectator slots' },
+  ];
+  const settingGroups = [
+    { title: 'Team configuration', items: [...teamSettingPresets, ...creatorSettingCatalogs.filter((catalog) => catalog.key.startsWith('team.')).map(({ key, label }) => ({ key, label }))] },
+    { title: 'Gameplay attributes', items: creatorSettingCatalogs.filter((catalog) => catalog.key.startsWith('gameplay.')).map(({ key, label }) => ({ key, label })) },
+    { title: 'Gameplay rules', items: creatorSettingCatalogs.filter((catalog) => catalog.key.startsWith('rules.')).map(({ key, label }) => ({ key, label })) },
+    { title: 'Skills, voice & environment', items: creatorSettingCatalogs.filter((catalog) => ['characterSkills', 'voice', 'environment'].includes(catalog.key)).map(({ key, label }) => ({ key, label })) },
+    { title: 'Event gameplay', items: creatorSettingCatalogs.filter((catalog) => catalog.key.startsWith('event.')).map(({ key, label }) => ({ key, label })) },
+  ];
+  const enabledMatchSettings = new Set(config.matchSettings ?? []);
+  const toggleMatchSetting = (key: string, enabled: boolean) => {
+    const next = new Set(config.matchSettings ?? []);
+    if (enabled) next.add(key);
+    else next.delete(key);
+    setConfig({ ...config, matchSettings: [...next] });
+  };
   const setRules = (next: ConditionalRule[]) => setConfig({ ...config, conditionalRules: next });
   const addRule = () => {
     const source = ruleFields[0];
@@ -530,6 +592,25 @@ export function CreatorMatchFormBuilderPanel() {
       <>
       <div className="card mt-4 space-y-3">
         <div>
+          <h2 className="text-lg font-bold">Admin match settings creators can use</h2>
+          <p className="text-xs text-slate-400">These are the same game settings used by Admin Match creation. Turn off anything you want to keep admin-only.</p>
+        </div>
+        {settingGroups.filter((group) => group.items.length > 0).map((group) => (
+          <details key={group.title} className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer font-semibold">{group.title} ({group.items.filter((item) => enabledMatchSettings.has(item.key)).length} enabled)</summary>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {group.items.map((item) => (
+                <label key={item.key} className="flex items-center gap-2 rounded border border-border bg-raised p-2 text-sm">
+                  <input type="checkbox" checked={enabledMatchSettings.has(item.key)} onChange={(event) => toggleMatchSetting(item.key, event.target.checked)} />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+            </div>
+          </details>
+        ))}
+      </div>
+      <div className="card mt-4 space-y-3">
+        <div>
           <h2 className="text-lg font-bold">Standard fields</h2>
           <p className="text-xs text-slate-400">Start with Match basics. Turn fields on or off, mark required fields, and choose the label creators see.</p>
         </div>
@@ -540,7 +621,7 @@ export function CreatorMatchFormBuilderPanel() {
           });
           if (!groupFields.length) return null;
           return (
-            <details key={group.title} open={index === 0 || group.title === 'Game setup'} className="rounded-lg border border-border p-3">
+            <details key={group.title} open={index === 0 || group.title === 'Game setup' || group.title === 'Players and schedule'} className="rounded-lg border border-border p-3">
               <summary className="cursor-pointer font-semibold">{group.title} ({groupFields.length})</summary>
               <div className="mt-3 space-y-2">{groupFields.map(renderStandardField)}</div>
               {group.title === 'Game setup' ? (
@@ -551,6 +632,49 @@ export function CreatorMatchFormBuilderPanel() {
                   {optionList('teamModes', 'Participation (Solo / Duo / Squad)')}
                 </div>
               ) : null}
+          {group.title === 'Players and schedule' ? (
+            <div className="mt-4 rounded-lg border border-border bg-raised p-3">
+              <h3 className="text-sm font-semibold">Max player presets (Solo)</h3>
+              <p className="mt-1 text-xs text-slate-400">Creators choose one of these limits instead of typing a number. Duo and Squad matches use the Max teams field.</p>
+              <div className="mt-3 space-y-2">
+                {(config.maxPlayerOptions ?? [20, 32, 48]).map((value, optionIndex) => (
+                  <div key={`${value}-${optionIndex}`} className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      className="input max-w-40"
+                      aria-label={`Max player choice ${optionIndex + 1}`}
+                      value={value}
+                      onChange={(e) => {
+                        const nextValue = Number(e.target.value);
+                        if (!Number.isInteger(nextValue) || nextValue < 1 || nextValue > 10000) return;
+                        const options = config.maxPlayerOptions ?? [20, 32, 48];
+                        if (options.some((item, index) => index !== optionIndex && item === nextValue)) {
+                          setError('Max player choices must be unique.');
+                          return;
+                        }
+                        setError(null);
+                        setConfig({ ...config, maxPlayerOptions: options.map((item, index) => index === optionIndex ? nextValue : item) });
+                      }}
+                    />
+                    <button className="btn-secondary btn-sm" aria-label="Remove max player choice" disabled={(config.maxPlayerOptions ?? [20, 32, 48]).length <= 1} onClick={() => setConfig({ ...config, maxPlayerOptions: (config.maxPlayerOptions ?? [20, 32, 48]).filter((_, index) => index !== optionIndex) })}>Remove</button>
+                  </div>
+                ))}
+                <button
+                  className="btn-secondary btn-sm"
+                  disabled={(config.maxPlayerOptions ?? [20, 32, 48]).length >= 30 || Math.max(0, ...(config.maxPlayerOptions ?? [20, 32, 48])) >= 10000}
+                  onClick={() => {
+                    const options = config.maxPlayerOptions ?? [20, 32, 48];
+                    const nextValue = Math.max(0, ...options) + 1;
+                    if (nextValue <= 10000) setConfig({ ...config, maxPlayerOptions: [...options, nextValue] });
+                  }}
+                >
+                  + Add max player choice
+                </button>
+              </div>
+            </div>
+          ) : null}
             </details>
           );
         })}

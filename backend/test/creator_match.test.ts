@@ -5,6 +5,7 @@ import { mapSharedCreatorFields, validateCreatorInput, DEFAULT_CREATOR_FIELDS } 
 import type { CreatorMatchConfig } from '../src/services/creator_match_service.js';
 import { AdminMatchListQuerySchema, CreatorMatchConfigSchema, CreatorMatchInputSchema } from '../src/schemas/match_schemas.js';
 import { assertMatchCreationPermission, creatorMatchQuotaReached, mergeCustomValuesPreservingExisting } from '../src/services/match_service.js';
+import { matchStartsAtMs } from '../src/services/match_common.js';
 
 function cfg(overrides: Partial<CreatorMatchConfig> = {}): CreatorMatchConfig {
   return {
@@ -68,6 +69,65 @@ test('custom creator game mode requires and accepts a custom name', () => {
   assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'custom', gameMode: 'custom' })?.code, 'field_required');
   assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'custom', gameMode: 'custom', customGameMode: 'Payload Rush' }), null);
   assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'br', customGameMode: 'Payload Rush' })?.code, 'invalid_option');
+});
+
+test('creator max-player preset and team-mode selections are server validated', () => {
+  const c = cfg({ maxPlayerOptions: [20, 32, 48] });
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, teamMode: 'solo', registrationType: 'individual', maxPlayers: 32 }), null);
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, teamMode: 'solo', registrationType: 'individual', maxPlayers: 21 })?.code, 'invalid_option');
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, teamMode: 'duo', maxPlayers: 32 })?.code, 'invalid_option');
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, teamMode: 'duo', registrationType: 'team' }), null);
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, teamMode: 'duo', registrationType: 'individual' })?.code, 'invalid_registration_type');
+});
+
+test('creator admin match settings use shared catalogs and obey admin visibility', () => {
+  const c = cfg();
+  const settings = {
+    team: { players: 5, minLevel: 10, spectators: 2, presetMode: 'custom' },
+    gameplay: { hp: { kind: 'preset', value: 'yes' } },
+    rules: { headshot: { kind: 'custom', value: 'Headshots only' } },
+    characterSkills: { kind: 'preset', value: 'allow' },
+    event: { vehicles: { kind: 'preset', value: 'no' } },
+  };
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, gameSettings: settings }), null);
+  assert.equal(
+    validateCreatorInput(cfg({ matchSettings: ['team.players'] }), { ...BASE_INPUT, gameSettings: settings })?.code,
+    'field_disabled',
+  );
+  assert.equal(
+    validateCreatorInput(c, { ...BASE_INPUT, gameSettings: { gameplay: { hp: { kind: 'preset', value: 'not-an-option' } } } })?.code,
+    'invalid_option',
+  );
+  assert.equal(
+    validateCreatorInput(c, { ...BASE_INPUT, gameSettings: { gameplay: { hp: { kind: 'custom', value: ' ' } } } })?.code,
+    'invalid_option',
+  );
+});
+
+test('creator multi-map and schedule extras validate', () => {
+  const c = cfg();
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, maps: ['bermuda', 'solara'] }), null);
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, maps: ['custom'] })?.code, 'field_required');
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, maps: ['custom'], customMapName: 'Arena' }), null);
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, endTime: '27:30' })?.code, 'invalid_time');
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, timezone: 'Not/A_Timezone' })?.code, 'invalid_timezone');
+  assert.equal(
+    CreatorMatchInputSchema.parse({ maps: ['bermuda', 'solara'], gameSettings: { gameplay: { hp: { kind: 'preset', value: 'yes' } } } }).maps?.length,
+    2,
+  );
+  assert.throws(() => CreatorMatchInputSchema.parse({ maps: ['bermuda', 'bermuda'] }));
+});
+
+test('match schedule timestamps respect the configured IANA time zone', () => {
+  const date = '2030-01-02';
+  assert.equal(
+    matchStartsAtMs({ matchDate: date, startTime: '12:00', timezone: 'UTC' }),
+    Date.UTC(2030, 0, 2, 12, 0),
+  );
+  assert.equal(
+    matchStartsAtMs({ matchDate: date, startTime: '12:00', timezone: 'Asia/Kathmandu' }),
+    Date.UTC(2030, 0, 2, 6, 15),
+  );
 });
 
 const entryTypeField = {
@@ -158,6 +218,8 @@ test('creator admin config accepts a creation quota and rejects out-of-range lim
   assert.equal(CreatorMatchConfigSchema.safeParse({ maxMatchesPerCreator: 5 }).success, true);
   assert.equal(CreatorMatchConfigSchema.safeParse({ maxMatchesPerCreator: 10001 }).success, false);
   assert.equal(CreatorMatchConfigSchema.safeParse({ maxMatchesPerCreator: -1 }).success, false);
+  assert.equal(CreatorMatchConfigSchema.safeParse({ maxPlayerOptions: [20, 32, 48] }).success, true);
+  assert.equal(CreatorMatchConfigSchema.safeParse({ maxPlayerOptions: [20, 20] }).success, false);
 });
 
 test('shared match creation denies non-admin official matches and requires creator policy context', () => {

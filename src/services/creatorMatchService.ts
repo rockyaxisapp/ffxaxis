@@ -45,6 +45,18 @@ export interface CreatorOption {
   registrationType?: 'individual' | 'team';
   players?: number;
 }
+export interface CreatorMatchChoice {
+  kind: 'preset' | 'custom';
+  value: string;
+}
+export interface CreatorMatchOptionCatalog {
+  key: string;
+  label: string;
+  type: 'single' | 'multi';
+  options: { value: string; label: string }[];
+  allowCustom: boolean;
+  allowYesNo: boolean;
+}
 export type CreatorConditionOperator =
   | 'equals' | 'not_equals' | 'contains' | 'not_contains'
   | 'is_empty' | 'is_not_empty' | 'includes_any' | 'includes_all';
@@ -86,6 +98,9 @@ export interface CreatorMatchConfig {
   maps?: CreatorOption[];
   gameModes?: CreatorOption[];
   teamModes?: CreatorOption[];
+  maxPlayerOptions?: number[];
+  matchSettings?: string[];
+  matchOptionCatalogs?: CreatorMatchOptionCatalog[];
   allowedBannerMediaTypes?: ('image' | 'video')[];
   maxMediaSizeMb?: number;
   conditionalRules?: CreatorConditionalRule[];

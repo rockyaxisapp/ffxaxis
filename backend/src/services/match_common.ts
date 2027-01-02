@@ -86,26 +86,64 @@ export function decideAtStart(input: {
   return input.releasedAtMs < input.startMs ? 'ongoing' : 'expired';
 }
 
-/** Parses a match schedule into a start timestamp (NPT), or null when unparseable. */
+/** Parses a local match schedule into a timestamp, or null when unparseable. */
 export function matchStartsAtMs(schedule: {
   matchDate: string | null;
   startTime: string;
+  timezone?: string;
 }): number | null {
   const { startsAt } = scheduleState(schedule);
   return startsAt ? startsAt.getTime() : null;
 }
 
 /** Computes the next status when a match expires/completes based on its schedule. */
-export function scheduleState(schedule: { matchDate: string | null; startTime: string }): {
+export function scheduleState(schedule: { matchDate: string | null; startTime: string; timezone?: string }): {
   startsAt: Date | null;
   isPastStart: boolean;
 } {
   if (!schedule.matchDate || !schedule.startTime) return { startsAt: null, isPastStart: false };
   const datePart = schedule.matchDate.slice(0, 10);
   const time = /^\d{2}:\d{2}$/.test(schedule.startTime) ? schedule.startTime : `${schedule.startTime.slice(0, 5)}`;
-  const stamp = `${datePart}T${time}:00+05:45`;
-  const startsAt = new Date(stamp);
-  if (Number.isNaN(startsAt.getTime())) return { startsAt: null, isPastStart: false };
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart);
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  if (!dateMatch || !timeMatch) return { startsAt: null, isPastStart: false };
+  const [year, month, day] = dateMatch.slice(1).map(Number);
+  const [hour, minute] = timeMatch.slice(1).map(Number);
+  const localClock = Date.UTC(year!, month! - 1, day!, hour!, minute!);
+  if (new Date(localClock).toISOString().slice(0, 10) !== datePart) return { startsAt: null, isPastStart: false };
+  const timezone = schedule.timezone || 'Asia/Kathmandu';
+  let candidate = localClock;
+  let startsAt: Date | null = null;
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const parts = Object.fromEntries(formatter.formatToParts(new Date(candidate)).map((part) => [part.type, part.value]));
+      const representedClock = Date.UTC(
+        Number(parts.year),
+        Number(parts.month) - 1,
+        Number(parts.day),
+        Number(parts.hour),
+        Number(parts.minute),
+      );
+      const correction = localClock - representedClock;
+      if (correction === 0) {
+        startsAt = new Date(candidate);
+        break;
+      }
+      candidate += correction;
+    }
+  } catch {
+    return { startsAt: null, isPastStart: false };
+  }
+  if (!startsAt) return { startsAt: null, isPastStart: false };
   return { startsAt, isPastStart: startsAt.getTime() < Date.now() };
 }
 

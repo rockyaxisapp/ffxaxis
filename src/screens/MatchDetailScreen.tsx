@@ -660,6 +660,7 @@ export default function MatchDetailScreen() {
               <InfoRow label="Minimum Level" value={String(match.config.team.minLevel)} />
             ) : null}
             {match.config?.team?.spectators ? <InfoRow label="Spectators" value={String(match.config.team.spectators)} /> : null}
+            {match.config?.team?.presetMode ? <InfoRow label="Preset Mode" value={match.config.team.presetMode === 'classic' ? 'Classic' : 'Custom'} /> : null}
             {match.config?.characterSkills ? <InfoRow label="Character Skills" value={prettyValue(match.config.characterSkills) ?? ''} /> : null}
             {match.config?.voice ? <InfoRow label="Voice Communication" value={prettyValue(match.config.voice) ?? ''} /> : null}
             {match.config?.environment ? <InfoRow label="Environment" value={prettyValue(match.config.environment) ?? ''} /> : null}

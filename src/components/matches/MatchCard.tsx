@@ -55,16 +55,21 @@ export function matchStatusColor(status: MatchSummary['status']): string {
 }
 
 export function formatMatchDate(match: MatchSummary): string {
-  const { matchDate, startTime } = match.schedule;
-  if (!matchDate) return startTime ? `Starts ${startTime}` : '';
+  const { matchDate, startTime, endTime } = match.schedule;
+  const timeRange = startTime ? `${startTime}${endTime ? `–${endTime}` : ''}` : endTime ? `Ends ${endTime}` : '';
+  if (!matchDate) return timeRange ? `Starts ${timeRange}` : '';
   const dateParts = /^(\d{4})-(\d{2})-(\d{2})/.exec(matchDate);
   const date = dateParts
     ? new Date(Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3]))
     : new Date(matchDate);
-  if (Number.isNaN(date.getTime())) return startTime || '';
+  if (Number.isNaN(date.getTime())) return timeRange;
   const dateText = date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  const timeZoneLabel = match.schedule.timezone === 'Asia/Kathmandu' ? ' NPT' : '';
-  return startTime ? `${dateText} · ${startTime}${timeZoneLabel}` : dateText;
+  const timeZoneLabel = match.schedule.timezone === 'Asia/Kathmandu'
+    ? ' NPT'
+    : match.schedule.timezone
+      ? ` ${match.schedule.timezone}`
+      : '';
+  return timeRange ? `${dateText} · ${timeRange}${timeZoneLabel}` : dateText;
 }
 
 export function matchModeLabel(match: MatchSummary): string {
@@ -83,19 +88,32 @@ export function matchGameTypeLabel(match: MatchSummary): string {
   const type = match.config?.matchType;
   if (!type) return '';
   const mode = match.config?.gameMode;
-  if (type === (typeof mode === 'string' ? mode : mode?.value)) return '';
-  return match.creatorFormSnapshot?.matchTypes?.find((option) => option.id === type)?.label ?? MODE_LABELS[type] ?? type;
+  const modeValue = typeof mode === 'string' ? mode : mode?.value;
+  const aliases: Record<string, string> = { br: 'battle_royale', cs: 'clash_squad' };
+  const typeLabel = match.creatorFormSnapshot?.matchTypes?.find((option) => option.id === type)?.label ?? MODE_LABELS[type] ?? type;
+  if (
+    type === modeValue ||
+    aliases[type] === modeValue ||
+    (modeValue === 'custom' && (type === 'custom' || (typeof mode === 'object' && mode.custom === typeLabel)))
+  ) return '';
+  return typeLabel;
 }
 
 export function matchMapLabel(match: MatchSummary): string {
+  const maps = match.config?.maps ?? [];
+  if (maps.length > 0) {
+    return maps.map((m) =>
+      m.value === 'custom' && m.custom
+        ? m.custom
+        : match.creatorFormSnapshot?.maps?.find((option) => option.id === m.value)?.label ?? MAP_LABELS[m.value] ?? m.value,
+    ).join(', ');
+  }
   if (match.config?.map) {
     return match.creatorFormSnapshot?.maps?.find((option) => option.id === match.config.map)?.label ??
       MAP_LABELS[match.config.map] ??
       match.config.map;
   }
-  const maps = match.config?.maps ?? [];
-  if (maps.length === 0) return '';
-  return maps.map((m) => (m.value === 'custom' && m.custom ? m.custom : MAP_LABELS[m.value] ?? m.value)).join(', ');
+  return '';
 }
 
 export function matchTeamModeLabel(match: MatchSummary): string {

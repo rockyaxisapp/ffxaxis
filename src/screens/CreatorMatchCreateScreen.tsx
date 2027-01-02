@@ -15,6 +15,8 @@ import {
   uploadCreatorMedia,
   type CreatorFieldDef,
   type CreatorFieldDependency,
+  type CreatorMatchChoice,
+  type CreatorMatchOptionCatalog,
   type CreatorOption,
   type CreatorConditionExpr,
   type CreatorLeafCondition,
@@ -135,11 +137,20 @@ export default function CreatorMatchCreateScreen() {
   const [matchType, setMatchType] = useState('');
   const [gameMode, setGameMode] = useState('');
   const [customGameMode, setCustomGameMode] = useState('');
-  const [map, setMap] = useState('');
+  const [maps, setMaps] = useState<string[]>([]);
+  const [customMapName, setCustomMapName] = useState('');
   const [teamMode, setTeamMode] = useState('squad');
   const [matchDate, setMatchDate] = useState('');
   const [startTime, setStartTime] = useState('');
+  const [endTime, setEndTime] = useState('');
+  const [timezone, setTimezone] = useState('Asia/Kathmandu');
   const [registrationClosesAt, setRegistrationClosesAt] = useState('');
+  const [gameSettingChoices, setGameSettingChoices] = useState<Record<string, CreatorMatchChoice | null>>({});
+  const [teamPlayers, setTeamPlayers] = useState('');
+  const [teamMinLevel, setTeamMinLevel] = useState('');
+  const [teamSpectators, setTeamSpectators] = useState('');
+  const [teamPresetMode, setTeamPresetMode] = useState('classic');
+  const [openMatchSections, setOpenMatchSections] = useState<Record<string, boolean>>({});
   const [maxPlayers, setMaxPlayers] = useState('');
   const [maxTeams, setMaxTeams] = useState('');
   const [rulesText, setRulesText] = useState('');
@@ -174,12 +185,30 @@ export default function CreatorMatchCreateScreen() {
         setMatchType(defaultMode);
         setGameMode(defaultMode);
         setCustomGameMode('');
-        setMap(defaultText('map', (cfg.maps ?? []).find((o) => o.enabled !== false)?.id ?? ''));
-        setTeamMode(defaultText('teamMode', (cfg.teamModes ?? []).find((o) => o.enabled !== false)?.id ?? ''));
+        const defaultMap = defaultText('map', (cfg.maps ?? []).find((o) => o.enabled !== false)?.id ?? '');
+        setMaps(defaultMap ? [defaultMap] : []);
+        setCustomMapName('');
+        const defaultTeamMode = defaultText(
+          'teamMode',
+          (cfg.teamModes ?? []).find((option) => option.id === 'squad' && option.enabled !== false)?.id ??
+            (cfg.teamModes ?? []).find((option) => option.enabled !== false)?.id ??
+            'squad',
+        );
+        setTeamMode(defaultTeamMode);
         setMatchDate(defaultText('matchDate'));
         setStartTime(defaultText('startTime'));
+        setEndTime(defaultText('endTime'));
+        setTimezone(defaultText('timezone', 'Asia/Kathmandu'));
+        setGameSettingChoices({});
+        setTeamPlayers('');
+        setTeamMinLevel('');
+        setTeamSpectators('');
+        setTeamPresetMode('classic');
+        setOpenMatchSections({});
         setRegistrationClosesAt(defaultText('registrationClosesAt'));
-        setMaxPlayers(defaultText('maxPlayers'));
+        const maxPlayerOptions = cfg.maxPlayerOptions?.length ? cfg.maxPlayerOptions : [20, 32, 48];
+        const maxPlayersDefault = defaultText('maxPlayers');
+        setMaxPlayers(maxPlayerOptions.includes(Number(maxPlayersDefault)) ? maxPlayersDefault : '');
         setMaxTeams(defaultText('maxTeams'));
         setRulesText(defaultText('rulesText'));
         setAnnouncement(defaultText('announcement'));
@@ -197,12 +226,12 @@ export default function CreatorMatchCreateScreen() {
   const participation = (config?.teamModes ?? []).find((m) => m.id === teamMode && m.enabled !== false);
   const registrationType = participation?.registrationType ?? (teamMode === 'solo' ? 'individual' : 'team');
   const values = useMemo(() => ({
-    title, description, competitionType, matchType, gameMode, customGameMode, map, teamMode, registrationType, matchDate, startTime,
-    registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement,
+    title, description, competitionType, matchType, gameMode, customGameMode, map: maps, maps, teamMode, registrationType, matchDate, startTime,
+    endTime, timezone, registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement,
     coverImageUrl: bannerMediaType === 'video' ? videoUrl : coverImageUrl,
     videoUrl,
     ...customValues,
-  }), [title, description, competitionType, matchType, gameMode, customGameMode, map, teamMode, registrationType, matchDate, startTime, registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement, bannerMediaType, videoUrl, coverImageUrl, customValues]);
+  }), [title, description, competitionType, matchType, gameMode, customGameMode, maps, teamMode, registrationType, matchDate, startTime, endTime, timezone, registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement, bannerMediaType, videoUrl, coverImageUrl, customValues]);
   const fieldStates = useMemo(() => resolveCreatorFieldStates(config, values), [config, values]);
   const enabled = useCallback((key: string) => fieldStates[key]?.visible !== false && fieldStates[key]?.enabled !== false, [fieldStates]);
   const label = (key: string, fallback: string) => config?.fields[key]?.label || fallback;
@@ -220,11 +249,26 @@ export default function CreatorMatchCreateScreen() {
     creatorChoices('gameMode', modeOptions).some((gameModeOption) => gameModeOption.id === option.id),
   );
   const mapChoices = creatorChoices('map', config?.maps ?? []);
+  const map = maps[0] ?? '';
   const teamModeChoices = creatorChoices('teamMode', config?.teamModes ?? []);
+  const teamModeFieldEnabled = enabled('teamMode') || enabled('registrationType');
+  const teamModeFieldRequired = (enabled('teamMode') && required('teamMode')) || (enabled('registrationType') && required('registrationType'));
+  const teamModeLabel = config?.fields.teamMode?.label || config?.fields.registrationType?.label || 'Team mode';
+  const teamModeDescription = config?.fields.teamMode?.description || config?.fields.registrationType?.description;
+  const maxPlayerOptions = config?.maxPlayerOptions?.length ? config.maxPlayerOptions : [20, 32, 48];
   const modeFieldEnabled = enabled('matchType') || enabled('gameMode');
   const modeFieldRequired = (enabled('matchType') && required('matchType')) || (enabled('gameMode') && required('gameMode'));
   const modeLabel = config?.fields.matchType?.label || config?.fields.gameMode?.label || 'Game mode';
   const modeDescription = config?.fields.matchType?.description || config?.fields.gameMode?.description;
+  const isMatchSettingEnabled = (key: string) => config?.matchSettings?.includes(key) ?? true;
+  const creatorSettingCatalogs = (config?.matchOptionCatalogs ?? [])
+    .filter((catalog) => !['gameMode', 'maps', 'team.mode', 'team.presetMode'].includes(catalog.key) && isMatchSettingEnabled(catalog.key));
+  const matchSettingGroups = [
+    { title: 'Gameplay attributes', catalogs: creatorSettingCatalogs.filter((catalog) => catalog.key.startsWith('gameplay.')) },
+    { title: 'Gameplay rules', catalogs: creatorSettingCatalogs.filter((catalog) => catalog.key.startsWith('rules.')) },
+    { title: 'Skills, voice & environment', catalogs: creatorSettingCatalogs.filter((catalog) => ['characterSkills', 'voice', 'environment'].includes(catalog.key)) },
+    { title: 'Event gameplay settings', catalogs: creatorSettingCatalogs.filter((catalog) => catalog.key.startsWith('event.')) },
+  ].filter((group) => group.catalogs.length > 0);
 
   const sortedFormFields = useMemo<CreatorFieldDef[]>(
     () => ([...(config?.formFields ?? []), ...(config?.sharedFormFields ?? [])])
@@ -296,6 +340,14 @@ export default function CreatorMatchCreateScreen() {
       showToast('Enter a valid HTTP(S) banner URL', 'alert-circle');
       return;
     }
+    if (enabled('map') && required('map') && maps.length === 0) {
+      showToast('Choose at least one map', 'alert-circle');
+      return;
+    }
+    if (enabled('map') && maps.includes('custom') && !customMapName.trim()) {
+      showToast('Enter the custom map name', 'alert-circle');
+      return;
+    }
     const payload: Record<string, unknown> = {};
     if (enabled('title')) payload.title = title.trim();
     if (enabled('description')) payload.description = description.trim();
@@ -313,16 +365,75 @@ export default function CreatorMatchCreateScreen() {
       payload.gameMode = matchType;
       if (matchType === 'custom') payload.customGameMode = customGameMode.trim();
     }
-    if (enabled('map') && map) payload.map = map;
-    if (enabled('teamMode') && teamMode) payload.teamMode = teamMode;
+    if (enabled('maxPlayers') && registrationType === 'individual' && required('maxPlayers') && !maxPlayers) {
+      showToast('Choose a maximum player limit', 'alert-circle');
+      return;
+    }
+    if (enabled('map') && maps.length > 0) {
+      payload.maps = maps;
+      payload.map = map;
+      if (maps.includes('custom')) payload.customMapName = customMapName.trim();
+    }
+    if (teamModeFieldEnabled && teamMode) payload.teamMode = teamMode;
     if (enabled('registrationType')) payload.registrationType = registrationType;
     if (enabled('matchDate')) payload.matchDate = matchDate.trim();
     if (enabled('startTime')) payload.startTime = startTime.trim();
-    if (enabled('maxPlayers') && maxPlayers.trim()) payload.maxPlayers = Number(maxPlayers);
+    if (enabled('endTime') && endTime.trim()) payload.endTime = endTime.trim();
+    if (enabled('timezone') && timezone.trim()) payload.timezone = timezone.trim();
+    if (enabled('maxPlayers') && registrationType === 'individual' && maxPlayers.trim()) payload.maxPlayers = Number(maxPlayers);
     if (enabled('maxTeams') && maxTeams.trim()) payload.maxTeams = Number(maxTeams);
     if (enabled('registrationClosesAt') && registrationClosesAt.trim()) payload.registrationClosesAt = registrationClosesAt.trim();
     if (enabled('rulesText')) payload.rulesText = rulesText.trim();
     if (enabled('announcement') && announcement.trim()) payload.announcement = announcement.trim();
+    const gameSettings: Record<string, unknown> = {};
+    const teamSettings: Record<string, unknown> = {};
+    const setNestedSetting = (key: string, value: unknown) => {
+      const separator = key.indexOf('.');
+      if (separator < 0) {
+        gameSettings[key] = value;
+        return;
+      }
+      const group = key.slice(0, separator);
+      const field = key.slice(separator + 1);
+      const section = (gameSettings[group] as Record<string, unknown> | undefined) ?? {};
+      section[field] = value;
+      gameSettings[group] = section;
+    };
+    for (const [key, value] of Object.entries(gameSettingChoices)) {
+      if (!isMatchSettingEnabled(key) || !value) continue;
+      if (value.kind === 'custom' && !value.value.trim()) {
+        showToast(`Enter a value for ${config.matchOptionCatalogs?.find((catalog) => catalog.key === key)?.label ?? key}`, 'alert-circle');
+        return;
+      }
+      setNestedSetting(key, value);
+    }
+    if (isMatchSettingEnabled('team.players') && teamPlayers.trim()) {
+      const value = Number(teamPlayers);
+      if (!Number.isInteger(value) || value < 1 || value > 60) {
+        showToast('Players per team must be between 1 and 60', 'alert-circle');
+        return;
+      }
+      teamSettings.players = value;
+    }
+    if (isMatchSettingEnabled('team.minLevel') && teamMinLevel.trim()) {
+      const value = Number(teamMinLevel);
+      if (!Number.isInteger(value) || value < 0 || value > 100) {
+        showToast('Minimum level must be between 0 and 100', 'alert-circle');
+        return;
+      }
+      teamSettings.minLevel = value;
+    }
+    if (isMatchSettingEnabled('team.spectators') && teamSpectators.trim()) {
+      const value = Number(teamSpectators);
+      if (!Number.isInteger(value) || value < 0 || value > 200) {
+        showToast('Spectator slots must be between 0 and 200', 'alert-circle');
+        return;
+      }
+      teamSettings.spectators = value;
+    }
+    if (isMatchSettingEnabled('team.presetMode')) teamSettings.presetMode = teamPresetMode;
+    if (Object.keys(teamSettings).length > 0) gameSettings.team = teamSettings;
+    if (Object.keys(gameSettings).length > 0) payload.gameSettings = gameSettings;
     // Banner media.
     if (enabled('coverImageUrl')) {
       payload.bannerMediaType = bannerMediaType;
@@ -372,7 +483,7 @@ export default function CreatorMatchCreateScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {enabled('title') ? <Field label={label('title', 'Match title') + (required('title') ? ' *' : '')} value={title} onChange={setTitle} description={fieldDescription('title')} placeholder={placeholder('title', 'e.g. Friday Night Fun Cup')} /> : null}
         {enabled('description') ? <Field label={label('description', 'Description') + (required('description') ? ' *' : '')} value={description} onChange={setDescription} description={fieldDescription('description')} multiline placeholder={placeholder('description', 'Talk about the match')} /> : null}
-        <Text style={styles.hint}>Scheduled times are shown and saved in Nepal Time (NPT).</Text>
+        <Text style={styles.hint}>Choose the time zone used for this match schedule.</Text>
 
         {enabled('coverImageUrl') ? (
           <View style={styles.block}>
@@ -448,18 +559,24 @@ export default function CreatorMatchCreateScreen() {
             {fieldDescription('map') ? <Text style={styles.hint}>{fieldDescription('map')}</Text> : null}
             <View style={styles.chips}>
               {mapChoices.map((o) => (
-                <Pressable key={o.id} onPress={() => setMap(o.id)} style={[styles.chip, map === o.id && styles.chipActive]}>
-                  <Text style={[styles.chipText, map === o.id && styles.chipTextActive]}>{o.label}</Text>
+                <Pressable
+                  key={o.id}
+                  onPress={() => setMaps((current) => current.includes(o.id) ? current.filter((value) => value !== o.id) : [...current, o.id])}
+                  style={[styles.chip, maps.includes(o.id) && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, maps.includes(o.id) && styles.chipTextActive]}>{o.label}</Text>
                 </Pressable>
               ))}
             </View>
+            <Text style={styles.hint}>Select one or more maps.</Text>
+            {maps.includes('custom') ? <Field label="Custom map name *" value={customMapName} onChange={setCustomMapName} placeholder="Enter the map name" /> : null}
           </>
         ) : null}
 
-        {enabled('teamMode') ? (
+        {teamModeFieldEnabled ? (
           <>
-            <Text style={styles.label}>{label('registrationType', 'Registration')}{required('registrationType') ? ' *' : ''}</Text>
-            {fieldDescription('teamMode') ? <Text style={styles.hint}>{fieldDescription('teamMode')}</Text> : null}
+            <Text style={styles.label}>{teamModeLabel}{teamModeFieldRequired ? ' *' : ''}</Text>
+            {teamModeDescription ? <Text style={styles.hint}>{teamModeDescription}</Text> : null}
             <View style={styles.chips}>
               {teamModeChoices.map((m) => (
                 <Pressable key={m.id} onPress={() => setTeamMode(m.id)} style={[styles.chip, teamMode === m.id && styles.chipActive]}>
@@ -471,10 +588,75 @@ export default function CreatorMatchCreateScreen() {
           </>
         ) : null}
 
+        {isMatchSettingEnabled('team.players') || isMatchSettingEnabled('team.minLevel') ||
+        isMatchSettingEnabled('team.spectators') || isMatchSettingEnabled('team.presetMode') ? (
+          <View style={styles.block}>
+            <Pressable style={styles.settingsHeader} onPress={() => setOpenMatchSections((current) => ({ ...current, team: !current.team }))}>
+              <View><Text style={styles.sectionTitle}>Advanced team settings</Text><Text style={styles.hint}>Optional player, level and spectator limits</Text></View>
+              <Ionicons name={openMatchSections.team ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+            </Pressable>
+            {openMatchSections.team ? (
+              <View>
+                {isMatchSettingEnabled('team.players') ? <Field label="Players per team" value={teamPlayers} onChange={setTeamPlayers} keyboardType="number-pad" placeholder={String(participation?.players ?? 4)} description="Overrides the team size suggested by the participation choice." /> : null}
+                {isMatchSettingEnabled('team.minLevel') ? <Field label="Minimum player level" value={teamMinLevel} onChange={setTeamMinLevel} keyboardType="number-pad" placeholder="Optional" /> : null}
+                {isMatchSettingEnabled('team.spectators') ? <Field label="Spectator slots" value={teamSpectators} onChange={setTeamSpectators} keyboardType="number-pad" placeholder="Optional" /> : null}
+                {isMatchSettingEnabled('team.presetMode') ? (
+                  <>
+                    <Text style={styles.label}>Preset mode</Text>
+                    <View style={styles.chips}>
+                      {(config?.matchOptionCatalogs?.find((catalog) => catalog.key === 'team.presetMode')?.options ?? []).map((option) => (
+                        <Pressable key={option.value} onPress={() => setTeamPresetMode(option.value)} style={[styles.chip, teamPresetMode === option.value && styles.chipActive]}>
+                          <Text style={[styles.chipText, teamPresetMode === option.value && styles.chipTextActive]}>{option.label}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {matchSettingGroups.map((group) => (
+          <View key={group.title} style={styles.block}>
+            <Pressable style={styles.settingsHeader} onPress={() => setOpenMatchSections((current) => ({ ...current, [group.title]: !current[group.title] }))}>
+              <View><Text style={styles.sectionTitle}>{group.title}</Text><Text style={styles.hint}>{group.catalogs.length} optional settings</Text></View>
+              <Ionicons name={openMatchSections[group.title] ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+            </Pressable>
+            {openMatchSections[group.title] ? group.catalogs.map((catalog) => (
+              <MatchSettingField
+                key={catalog.key}
+                catalog={catalog}
+                value={gameSettingChoices[catalog.key] ?? null}
+                onChange={(value) => setGameSettingChoices((current) => ({ ...current, [catalog.key]: value }))}
+              />
+            )) : null}
+          </View>
+        ))}
+
         {enabled('matchDate') ? <DateTimePickerField label={label('matchDate', 'Match date') + (required('matchDate') ? ' *' : '')} mode="date" value={matchDate} onChange={setMatchDate} description={fieldDescription('matchDate')} placeholder={placeholder('matchDate', 'Select match date')} /> : null}
         {enabled('startTime') ? <DateTimePickerField label={label('startTime', 'Start time') + (required('startTime') ? ' *' : '')} mode="time" value={startTime} onChange={setStartTime} description={fieldDescription('startTime')} placeholder={placeholder('startTime', 'Select start time')} preventPast={false} /> : null}
+        {enabled('endTime') ? <DateTimePickerField label={label('endTime', 'End time')} mode="time" value={endTime} onChange={setEndTime} description={fieldDescription('endTime')} placeholder={placeholder('endTime', 'Optional')} preventPast={false} /> : null}
+        {enabled('timezone') ? <Field label={label('timezone', 'Time zone')} value={timezone} onChange={setTimezone} description={fieldDescription('timezone') || 'Use an IANA time zone, for example Asia/Kathmandu or UTC.'} placeholder={placeholder('timezone', 'Asia/Kathmandu')} /> : null}
         {enabled('registrationClosesAt') ? <DateTimePickerField label={label('registrationClosesAt', 'Registration deadline')} mode="datetime" value={registrationClosesAt} onChange={setRegistrationClosesAt} description={fieldDescription('registrationClosesAt')} placeholder={placeholder('registrationClosesAt', 'Select deadline')} /> : null}
-        {enabled('maxPlayers') && registrationType === 'individual' ? <Field label={label('maxPlayers', 'Max participants')} value={maxPlayers} onChange={setMaxPlayers} description={fieldDescription('maxPlayers')} placeholder={placeholder('maxPlayers', 'e.g. 100')} keyboardType="number-pad" /> : null}
+        {enabled('maxPlayers') && registrationType === 'individual' ? (
+          <>
+            <Text style={styles.label}>{label('maxPlayers', 'Max players')}{required('maxPlayers') ? ' *' : ''}</Text>
+            {fieldDescription('maxPlayers') ? <Text style={styles.hint}>{fieldDescription('maxPlayers')}</Text> : null}
+            <View style={styles.chips}>
+              {!required('maxPlayers') ? (
+                <Pressable onPress={() => setMaxPlayers('')} style={[styles.chip, !maxPlayers && styles.chipActive]}>
+                  <Text style={[styles.chipText, !maxPlayers && styles.chipTextActive]}>Unlimited</Text>
+                </Pressable>
+              ) : null}
+              {maxPlayerOptions.map((option) => (
+                <Pressable key={option} onPress={() => setMaxPlayers(String(option))} style={[styles.chip, maxPlayers === String(option) && styles.chipActive]}>
+                  <Text style={[styles.chipText, maxPlayers === String(option) && styles.chipTextActive]}>{option}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
         {enabled('maxTeams') && registrationType === 'team' ? <Field label={label('maxTeams', 'Max teams')} value={maxTeams} onChange={setMaxTeams} description={fieldDescription('maxTeams')} placeholder={placeholder('maxTeams', 'e.g. 25')} keyboardType="number-pad" /> : null}
         {enabled('rulesText') ? <Field label={label('rulesText', 'Rules & instructions')} value={rulesText} onChange={setRulesText} description={fieldDescription('rulesText')} multiline placeholder={placeholder('rulesText', 'Rules, prizes, instructions')} /> : null}
         {enabled('announcement') ? <Field label={label('announcement', 'Announcement')} value={announcement} onChange={setAnnouncement} description={fieldDescription('announcement')} multiline placeholder={placeholder('announcement', 'Optional pinned note')} /> : null}
@@ -587,6 +769,44 @@ function DynamicField({ field, value, onChange, onPickMedia }: { field: CreatorF
   );
 }
 
+function MatchSettingField({
+  catalog,
+  value,
+  onChange,
+}: {
+  catalog: CreatorMatchOptionCatalog;
+  value: CreatorMatchChoice | null;
+  onChange: (value: CreatorMatchChoice | null) => void;
+}) {
+  const isCustom = value?.kind === 'custom';
+  return (
+    <View style={styles.block}>
+      <Text style={styles.label}>{catalog.label}</Text>
+      <View style={styles.chips}>
+        <Pressable onPress={() => onChange(null)} style={[styles.chip, !value && styles.chipActive]}>
+          <Text style={[styles.chipText, !value && styles.chipTextActive]}>Not set</Text>
+        </Pressable>
+        {catalog.options.filter((option) => option.value !== 'custom').map((option) => {
+          const selected = value?.kind === 'preset' && value.value === option.value;
+          return (
+            <Pressable key={option.value} onPress={() => onChange({ kind: 'preset', value: option.value })} style={[styles.chip, selected && styles.chipActive]}>
+              <Text style={[styles.chipText, selected && styles.chipTextActive]}>{option.label}</Text>
+            </Pressable>
+          );
+        })}
+        {catalog.allowCustom ? (
+          <Pressable onPress={() => onChange({ kind: 'custom', value: isCustom ? value?.value ?? '' : '' })} style={[styles.chip, isCustom && styles.chipActive]}>
+            <Text style={[styles.chipText, isCustom && styles.chipTextActive]}>Custom</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {isCustom ? (
+        <Field label={`Custom ${catalog.label}`} value={value?.value ?? ''} onChange={(text) => onChange({ kind: 'custom', value: text })} placeholder={`Enter ${catalog.label.toLowerCase()}`} />
+      ) : null}
+    </View>
+  );
+}
+
 function DropdownField({ field, value, onChange }: { field: CreatorFieldDef; value: string; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
   const options = field.options.slice().sort((a, b) => a.order - b.order);
@@ -645,6 +865,7 @@ const styles = StyleSheet.create({
   block: { marginBottom: spacing.md },
   label: { color: colors.text, fontWeight: '700', fontSize: typography.small.fontSize, marginBottom: 6 },
   sectionTitle: { color: colors.white, fontWeight: '800', fontSize: 14, marginTop: spacing.md, marginBottom: spacing.sm },
+  settingsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spacing.xs },
   input: { backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: radius.lg, paddingHorizontal: spacing.md, paddingVertical: 10, color: colors.text, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.sm },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: 'rgba(255,255,255,0.06)' },

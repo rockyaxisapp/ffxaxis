@@ -536,7 +536,11 @@ export async function registerTeamForMatch(uid: string, matchId: string, inviteT
     // same start time. Existing active registrations are read transactionally
     // and validated against this match's schedule.
     {
-      const thisStartsAt = matchStartsAtMs({ matchDate: toIso(data.schedule?.matchDate), startTime: str(data.schedule?.startTime) });
+      const thisStartsAt = matchStartsAtMs({
+        matchDate: toIso(data.schedule?.matchDate),
+        startTime: str(data.schedule?.startTime),
+        timezone: str(data.schedule?.timezone, 'Asia/Kathmandu'),
+      });
       const others = teamRegsSnap.docs
         .filter((doc) => doc.id !== regRef.id)
         .map((doc) => ({ matchId: str(doc.data().matchId), status: str(doc.data().status) }))
@@ -547,7 +551,11 @@ export async function registerTeamForMatch(uid: string, matchId: string, inviteT
           .filter((m) => m.exists)
           .map((m) => ({
             matchId: m.id,
-            startsAt: matchStartsAtMs({ matchDate: toIso(m.data()?.schedule?.matchDate), startTime: str(m.data()?.schedule?.startTime) }),
+            startsAt: matchStartsAtMs({
+              matchDate: toIso(m.data()?.schedule?.matchDate),
+              startTime: str(m.data()?.schedule?.startTime),
+              timezone: str(m.data()?.schedule?.timezone, 'Asia/Kathmandu'),
+            }),
             title: str(m.data()?.title),
           }));
         const conflict = hasTimeConflict(thisStartsAt, conflictCandidates);

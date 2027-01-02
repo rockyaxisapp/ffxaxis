@@ -8,11 +8,12 @@ import {
   matchStartsAtMs,
   type MatchActor,
 } from './match_common.js';
-import { CREATOR_FORM_FIELDS, type CreateMatchInput, type MatchResultInput } from '../schemas/match_schemas.js';
+import { CREATOR_FORM_FIELDS, MatchConfigChoiceSchema, type ConfigChoice, type CreateMatchInput, type MatchResultInput } from '../schemas/match_schemas.js';
 import { adminSaveResult, adminSetResultStatus, adminGetResult } from './match_result_report_service.js';
 import { createMatch, getMatchView, setMatchStatus, updateMatch, type CreatorMatchCreationContext, type MatchView } from './match_service.js';
 import { listMatchRegistrations } from './match_registration_service.js';
 import { findRuleProblems, resolveFieldStates, type FieldDependency } from '../lib/match_form_engine.js';
+import { MATCH_OPTION_CATALOGS, type OptionCatalog } from './match_config_engine.js';
 
 /**
  * Creators Matches — any registered FFx Axis user can host their own match.
@@ -82,6 +83,11 @@ export interface CreatorMatchConfig {
   maps?: CreatorOption[];
   gameModes?: CreatorOption[];
   teamModes?: CreatorOption[];
+  maxPlayerOptions?: number[];
+  /** Admin Match option groups enabled for creator matches. */
+  matchSettings?: string[];
+  /** Shared Admin Match option catalogs used to render those groups. */
+  matchOptionCatalogs?: OptionCatalog[];
   allowedBannerMediaTypes?: ('image' | 'video')[];
   maxMediaSizeMb?: number;
   /** Conditional logic rules (shared engine). */
@@ -108,6 +114,7 @@ export const DEFAULT_MAPS: CreatorOption[] = [
   { id: 'kalahari', label: 'Kalahari', enabled: true, order: 2 },
   { id: 'nexterra', label: 'Nexterra', enabled: true, order: 3 },
   { id: 'solara', label: 'Solara', enabled: true, order: 4 },
+  { id: 'custom', label: 'Custom Map', enabled: true, order: 5 },
 ];
 export const DEFAULT_GAME_MODES: CreatorOption[] = DEFAULT_MATCH_TYPES;
 export const DEFAULT_TEAM_MODES: CreatorOption[] = [
@@ -115,6 +122,15 @@ export const DEFAULT_TEAM_MODES: CreatorOption[] = [
   { id: 'duo', label: 'Duo', enabled: true, order: 1, registrationType: 'team', players: 2 },
   { id: 'squad', label: 'Squad', enabled: true, order: 2, registrationType: 'team', players: 4 },
 ];
+export const DEFAULT_MAX_PLAYER_OPTIONS = [20, 32, 48];
+const CORE_MATCH_SETTING_KEYS = new Set(['gameMode', 'maps', 'team.mode']);
+const CREATOR_MATCH_SETTING_KEYS = new Set([
+  ...MATCH_OPTION_CATALOGS.filter((catalog) => !CORE_MATCH_SETTING_KEYS.has(catalog.key)).map((catalog) => catalog.key),
+  'team.players',
+  'team.minLevel',
+  'team.spectators',
+]);
+export const DEFAULT_CREATOR_MATCH_SETTINGS = [...CREATOR_MATCH_SETTING_KEYS];
 
 export const DEFAULT_CREATOR_FIELDS: Record<string, CreatorFieldConfig> = {
   title: { enabled: true, required: true, label: 'Match title' },
@@ -124,9 +140,11 @@ export const DEFAULT_CREATOR_FIELDS: Record<string, CreatorFieldConfig> = {
   matchType: { enabled: true, required: true, label: 'Game mode' },
   gameMode: { enabled: true, required: false, label: 'Match format' },
   map: { enabled: true, required: false, label: 'Map' },
+  endTime: { enabled: true, required: false, label: 'End time' },
+  timezone: { enabled: true, required: false, label: 'Time zone', defaultValue: 'Asia/Kathmandu' },
   teamMode: { enabled: true, required: false, label: 'Team mode' },
   registrationType: { enabled: true, required: true, label: 'Registration (Solo / Duo / Squad)' },
-  maxPlayers: { enabled: true, required: false, label: 'Max participants' },
+  maxPlayers: { enabled: true, required: false, label: 'Max players (Solo)' },
   maxTeams: { enabled: true, required: false, label: 'Max teams' },
   matchDate: { enabled: true, required: true, label: 'Match date' },
   startTime: { enabled: true, required: true, label: 'Start time' },
@@ -148,7 +166,11 @@ export function validateCreatorInput(
     value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0);
   const formFields = [...(config.formFields ?? []), ...(config.sharedFormFields ?? [])];
   const customValues = (input.customValues && typeof input.customValues === 'object' && !Array.isArray(input.customValues) ? input.customValues : {}) as Record<string, unknown>;
-  const fieldValues = { ...input, ...customValues };
+  const fieldValues: Record<string, unknown> = {
+    ...input,
+    ...(Array.isArray(input.maps) && input.maps.length > 0 ? { map: input.maps } : {}),
+    ...customValues,
+  };
   const states = resolveFieldStates(
     [
       ...Object.entries(config.fields).map(([key, field]) => ({ key, required: field.required, enabled: field.enabled })),
@@ -160,8 +182,12 @@ export function validateCreatorInput(
   for (const key of Object.keys(config.fields)) {
     const f = config.fields[key];
     if (!f) continue;
-    if (key === 'matchType' || key === 'gameMode') continue;
-    const value = key === 'coverImageUrl' && (input.bannerMediaType === 'video' || input.videoUrl !== undefined) ? input.videoUrl : input[key];
+    if (key === 'matchType' || key === 'gameMode' || key === 'teamMode' || key === 'registrationType' || key === 'maxPlayers') continue;
+    const value = key === 'map' && Array.isArray(input.maps) && input.maps.length > 0
+      ? input.maps
+      : key === 'coverImageUrl' && (input.bannerMediaType === 'video' || input.videoUrl !== undefined)
+        ? input.videoUrl
+        : input[key];
     const empty = !nonEmpty(value) || (typeof value === 'string' && value.trim() === '');
     const state = states[key];
     if (f.enabled === false && nonEmpty(value)) {
@@ -207,10 +233,124 @@ export function validateCreatorInput(
   }
   const matchTypeError = validateChoice('game mode', selectedMode, modeOptions, DEFAULT_MATCH_TYPES);
   if (matchTypeError) return matchTypeError;
-  const mapError = validateChoice('map', input.map, config.maps, DEFAULT_MAPS);
-  if (mapError) return mapError;
-  const teamModeError = validateChoice('team mode', input.teamMode, config.teamModes, DEFAULT_TEAM_MODES);
+  const selectedMaps = Array.isArray(input.maps) && input.maps.length > 0 ? input.maps : input.map ? [input.map] : [];
+  if (config.fields.map?.enabled === false && (nonEmpty(input.map) || nonEmpty(input.maps) || nonEmpty(input.customMapName))) {
+    return { code: 'field_disabled', message: 'The map field is not available for creator matches.' };
+  }
+  for (const selectedMap of selectedMaps) {
+    const mapError = validateChoice('map', selectedMap, config.maps, DEFAULT_MAPS);
+    if (mapError) return mapError;
+  }
+  if (selectedMaps.includes('custom') && !String(input.customMapName ?? '').trim()) {
+    return { code: 'field_required', message: '"Custom map name" is required.' };
+  }
+  if (input.customMapName && !selectedMaps.includes('custom')) {
+    return { code: 'invalid_option', message: 'Custom map name is only allowed when Custom Map is selected.' };
+  }
+  const gameSettings = input.gameSettings && typeof input.gameSettings === 'object' && !Array.isArray(input.gameSettings)
+    ? input.gameSettings as Record<string, unknown>
+    : {};
+  const allowedSettings = new Set(config.matchSettings ?? DEFAULT_CREATOR_MATCH_SETTINGS);
+  const validateSetting = (key: string, value: unknown): { code: string; message: string } | null => {
+    if (!nonEmpty(value)) return null;
+    if (!allowedSettings.has(key)) {
+      return { code: 'field_disabled', message: `The "${key}" setting is not available for creator matches.` };
+    }
+    if (key === 'team.players') {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 1 && n <= 60 ? null : { code: 'invalid_value', message: 'Players per team must be between 1 and 60.' };
+    }
+    if (key === 'team.minLevel' || key === 'team.spectators') {
+      const n = Number(value);
+      const max = key === 'team.minLevel' ? 100 : 200;
+      return Number.isInteger(n) && n >= 0 && n <= max ? null : { code: 'invalid_value', message: `${key === 'team.minLevel' ? 'Minimum level' : 'Spectators'} must be between 0 and ${max}.` };
+    }
+    const catalog = MATCH_OPTION_CATALOGS.find((item) => item.key === key);
+    if (!catalog) return { code: 'invalid_match_setting', message: `Unsupported match setting "${key}".` };
+    if (key === 'team.presetMode') {
+      return catalog.options.some((option) => option.value === value)
+        ? null
+        : { code: 'invalid_option', message: `Invalid ${catalog.label} selection.` };
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return { code: 'invalid_value', message: `Invalid ${catalog.label} selection.` };
+    }
+    const choice = value as { kind?: unknown; value?: unknown };
+    if (choice.kind === 'custom') {
+      return catalog.allowCustom && typeof choice.value === 'string' && choice.value.trim()
+        ? null
+        : { code: 'invalid_option', message: `Custom ${catalog.label} must have a value.` };
+    }
+    if (choice.kind !== 'preset' || typeof choice.value !== 'string' ||
+        !catalog.options.some((option) => option.value === choice.value && option.value !== 'custom')) {
+      return { code: 'invalid_option', message: `Invalid ${catalog.label} selection.` };
+    }
+    return null;
+  };
+  const inspectSettings = (value: unknown, prefix = ''): { code: string; message: string } | null => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      const settingKey = prefix ? `${prefix}.${key}` : key;
+      const error = nested && typeof nested === 'object' && !Array.isArray(nested) && !('kind' in nested)
+        ? inspectSettings(nested, settingKey)
+        : validateSetting(settingKey, nested);
+      if (error) return error;
+    }
+    return null;
+  };
+  const gameSettingsError = inspectSettings(gameSettings);
+  if (gameSettingsError) return gameSettingsError;
+  const teamModeOptions = config.teamModes ?? DEFAULT_TEAM_MODES;
+  const selectedTeamModeId = typeof input.teamMode === 'string'
+    ? input.teamMode
+    : typeof input.registrationType === 'string'
+      ? teamModeOptions.find((option) => (option.registrationType ?? (option.id === 'solo' ? 'individual' : 'team')) === input.registrationType)?.id
+      : undefined;
+  const teamFieldStates = [states.teamMode, states.registrationType];
+  const teamFieldEnabled = teamFieldStates.some((state) => state?.visible !== false && state?.enabled !== false);
+  const teamFieldRequired = teamFieldStates.some(
+    (state) => state?.visible !== false && state?.enabled !== false && state?.required === true,
+  );
+  const teamModeProvided = input.teamMode !== undefined || input.registrationType !== undefined;
+  if (!teamFieldEnabled && (nonEmpty(input.teamMode) || nonEmpty(input.registrationType))) {
+    return { code: 'field_disabled', message: 'The team mode field is not available for creator matches.' };
+  }
+  if (teamFieldEnabled && teamFieldRequired && (!partial || teamModeProvided) && !nonEmpty(selectedTeamModeId)) {
+    return { code: 'field_required', message: '"Team mode" is required.' };
+  }
+  const teamModeError = validateChoice('team mode', selectedTeamModeId, teamModeOptions, DEFAULT_TEAM_MODES);
   if (teamModeError) return teamModeError;
+  const selectedTeamMode = teamModeOptions.find((option) => option.id === selectedTeamModeId);
+  if (input.registrationType !== undefined && !selectedTeamMode) {
+    return { code: 'invalid_registration_type', message: 'Registration type does not match an available team mode.' };
+  }
+  if (input.registrationType !== undefined && selectedTeamMode) {
+    const expectedRegistration = selectedTeamMode.registrationType ?? (selectedTeamMode.id === 'solo' ? 'individual' : 'team');
+    if (input.registrationType !== expectedRegistration) {
+      return { code: 'invalid_registration_type', message: 'Registration type does not match the selected participation mode.' };
+    }
+  }
+  const effectiveTeamMode = selectedTeamMode ?? (!partial ? teamModeOptions.find((option) => option.enabled !== false) : undefined);
+  const effectiveRegistrationType = effectiveTeamMode
+    ? effectiveTeamMode.registrationType ?? (effectiveTeamMode.id === 'solo' ? 'individual' : 'team')
+    : input.registrationType;
+  const maxPlayersState = states.maxPlayers;
+  if (config.fields.maxPlayers?.enabled === false && nonEmpty(input.maxPlayers)) {
+    return { code: 'field_disabled', message: 'The max player field is not available for creator matches.' };
+  }
+  const maxPlayerOptions = config.maxPlayerOptions ?? DEFAULT_MAX_PLAYER_OPTIONS;
+  if (maxPlayersState?.visible && maxPlayersState.enabled) {
+    if (effectiveRegistrationType === 'individual' && maxPlayersState.required &&
+        (!partial || input.maxPlayers !== undefined) && !nonEmpty(input.maxPlayers)) {
+      return { code: 'field_required', message: '"Max players" is required for Solo matches.' };
+    }
+    if (nonEmpty(input.maxPlayers) && effectiveRegistrationType !== 'individual') {
+      return { code: 'invalid_option', message: 'Max player limits are only available for Solo matches. Use Max teams for Duo or Squad.' };
+    }
+    if (nonEmpty(input.maxPlayers) && !maxPlayerOptions.includes(Number(input.maxPlayers))) {
+      return { code: 'invalid_option', message: 'Choose one of the configured maximum player limits.' };
+    }
+  }
   const enabledModes = modeOptions.filter((option) => option.enabled !== false).map((option) => option.id);
   const builtInOptions: Record<string, string[]> = {
     competitionType: config.allowedTypes,
@@ -218,6 +358,8 @@ export function validateCreatorInput(
     map: (config.maps ?? DEFAULT_MAPS).filter((option) => option.enabled !== false).map((option) => option.id),
     gameMode: enabledModes,
     teamMode: (config.teamModes ?? DEFAULT_TEAM_MODES).filter((option) => option.enabled !== false).map((option) => option.id),
+    registrationType: ['individual', 'team'],
+    maxPlayers: maxPlayerOptions.map(String),
   };
   const dependenciesByTarget = new Map<string, FieldDependency[]>();
   for (const dependency of config.dependencies ?? []) {
@@ -244,20 +386,21 @@ export function validateCreatorInput(
       return { code: 'invalid_dependent_option', message: `Invalid option for "${targetField?.label ?? targetKey}".` };
     }
   }
-  const teamModeOptions = config.teamModes ?? DEFAULT_TEAM_MODES;
-  const selectedTeamModeId = String(input.teamMode ?? teamModeOptions.find((option) => option.enabled !== false)?.id ?? '');
-  const selectedTeamMode = teamModeOptions.find((option) => option.id === selectedTeamModeId);
-  if (input.registrationType !== undefined && input.teamMode !== undefined && selectedTeamMode) {
-    const expectedRegistration = selectedTeamMode.registrationType ?? (selectedTeamMode.id === 'solo' ? 'individual' : 'team');
-    if (input.registrationType !== expectedRegistration) {
-      return { code: 'invalid_registration_type', message: 'Registration type does not match the selected participation mode.' };
-    }
-  }
   if (input.matchDate !== undefined && !isValidDateValue(input.matchDate)) {
     return { code: 'invalid_date', message: 'Match date must be a valid YYYY-MM-DD date.' };
   }
   if (input.startTime !== undefined && (typeof input.startTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.startTime))) {
     return { code: 'invalid_time', message: 'Start time must be in HH:MM format.' };
+  }
+  if (input.endTime !== undefined && input.endTime !== '' && (typeof input.endTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.endTime))) {
+    return { code: 'invalid_time', message: 'End time must be in HH:MM format.' };
+  }
+  if (input.timezone !== undefined && input.timezone !== '') {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: String(input.timezone) });
+    } catch {
+      return { code: 'invalid_timezone', message: 'Choose a valid IANA time zone.' };
+    }
   }
   if (input.registrationClosesAt !== undefined) {
     const closeAt = input.registrationClosesAt;
@@ -266,13 +409,14 @@ export function validateCreatorInput(
     }
   }
   if (input.matchDate !== undefined && input.startTime !== undefined) {
-    const startAt = matchStartsAtMs({ matchDate: String(input.matchDate), startTime: String(input.startTime) });
+    const timezone = String(input.timezone ?? 'Asia/Kathmandu');
+    const startAt = matchStartsAtMs({ matchDate: String(input.matchDate), startTime: String(input.startTime), timezone });
     if (startAt !== null && startAt <= Date.now()) {
       return { code: 'past_match_date', message: 'Match date and time must be in the future.' };
     }
     if (typeof input.registrationClosesAt === 'string') {
       const closeAt = input.registrationClosesAt;
-      const closeTime = matchStartsAtMs({ matchDate: closeAt.slice(0, 10), startTime: closeAt.slice(11) });
+      const closeTime = matchStartsAtMs({ matchDate: closeAt.slice(0, 10), startTime: closeAt.slice(11), timezone });
       if (closeTime !== null && startAt !== null && closeTime >= startAt) {
         return { code: 'invalid_registration_deadline', message: 'Registration must close before the match starts.' };
       }
@@ -356,7 +500,7 @@ export function validateCreatorInput(
     if (f.preventPast && (f.type === 'date' || f.type === 'datetime')) {
       const dateValue = f.type === 'date' ? String(value) : String(value).slice(0, 10);
       const timeValue = f.type === 'date' ? '23:59' : String(value).slice(11);
-      const selectedAt = matchStartsAtMs({ matchDate: dateValue, startTime: timeValue });
+      const selectedAt = matchStartsAtMs({ matchDate: dateValue, startTime: timeValue, timezone: String(input.timezone ?? 'Asia/Kathmandu') });
       if (selectedAt !== null && selectedAt < Date.now()) {
         return { code: 'past_date', message: `"${f.label}" must not be in the past.` };
       }
@@ -396,6 +540,13 @@ function isValidDateValue(value: unknown): value is string {
   const [year, month, day] = value.split('-').map(Number);
   const date = new Date(Date.UTC(year!, month! - 1, day!));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day;
+}
+
+function creatorChoiceGroup(source: Record<string, unknown>, keys: string[]): Record<string, ConfigChoice | null> {
+  return Object.fromEntries(keys.map((key) => [
+    key,
+    source[key] == null ? null : MatchConfigChoiceSchema.parse(source[key]),
+  ]));
 }
 
 export function mapSharedCreatorFields(data: Record<string, unknown>, legacyFields: CreatorFieldDef[] = []): CreatorFieldDef[] {
@@ -478,6 +629,10 @@ export async function getCreatorMatchConfig(): Promise<CreatorMatchConfig> {
       if (!Array.isArray(list)) return fallback;
       return (list as CreatorOption[]).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     };
+    const configuredMaps = sortOpts(d.maps, DEFAULT_MAPS);
+    const mapOptions = configuredMaps.some((option) => option.id === 'custom')
+      ? configuredMaps
+      : [...configuredMaps, { id: 'custom', label: 'Custom Map', enabled: true, order: configuredMaps.length }];
     const rawModeOptions = Array.isArray(d.matchTypes) ? d.matchTypes : Array.isArray(d.gameModes) ? d.gameModes : undefined;
     const configuredModeOptions = sortOpts(rawModeOptions, DEFAULT_MATCH_TYPES);
     const modeOptions = configuredModeOptions.some((option) => option.id === 'custom')
@@ -491,9 +646,23 @@ export async function getCreatorMatchConfig(): Promise<CreatorMatchConfig> {
       sharedFormFields,
       sharedFieldKeys: sharedFormFields.map((field) => field.key),
       matchTypes: modeOptions,
-      maps: sortOpts(d.maps, DEFAULT_MAPS),
+      maps: mapOptions,
       gameModes: modeOptions,
       teamModes: sortOpts(d.teamModes, DEFAULT_TEAM_MODES),
+      maxPlayerOptions: (() => {
+        const options = Array.isArray(d.maxPlayerOptions)
+          ? d.maxPlayerOptions.filter((value): value is number => Number.isInteger(value) && value > 0 && value <= 10000)
+          : DEFAULT_MAX_PLAYER_OPTIONS;
+        const uniqueOptions = [...new Set(options)];
+        return uniqueOptions.length > 0 ? uniqueOptions : DEFAULT_MAX_PLAYER_OPTIONS;
+      })(),
+      matchSettings: (() => {
+        const values = Array.isArray(d.matchSettings)
+          ? d.matchSettings.filter((value): value is string => typeof value === 'string' && CREATOR_MATCH_SETTING_KEYS.has(value))
+          : DEFAULT_CREATOR_MATCH_SETTINGS;
+        return [...new Set(values)];
+      })(),
+      matchOptionCatalogs: MATCH_OPTION_CATALOGS,
       allowedBannerMediaTypes: Array.isArray(d.allowedBannerMediaTypes) ? d.allowedBannerMediaTypes : ['image', 'video'],
       maxMediaSizeMb: typeof d.maxMediaSizeMb === 'number' ? d.maxMediaSizeMb : 25,
       conditionalRules,
@@ -512,6 +681,9 @@ export async function setCreatorMatchConfig(patch: Partial<CreatorMatchConfig>):
     ...patch,
     fields: { ...current.fields, ...(patch.fields ?? {}) },
   };
+  if (patch.matchSettings?.some((key) => !CREATOR_MATCH_SETTING_KEYS.has(key))) {
+    throw new ApiError(400, 'invalid_match_setting', 'One or more creator match settings are not supported.');
+  }
   const ruleProblems = findRuleProblems(
     [
       ...Object.entries(next.fields).map(([key, field]) => ({ key, enabled: field.enabled, required: field.required })),
@@ -525,7 +697,7 @@ export async function setCreatorMatchConfig(patch: Partial<CreatorMatchConfig>):
     throw new ApiError(400, 'invalid_form_rules', ruleProblems[0]!);
   }
   const ref = db().collection(MATCH.settings).doc('current');
-  const { sharedFormFields: _sharedFormFields, sharedFieldKeys: _sharedFieldKeys, ...persistedPolicy } = next;
+  const { sharedFormFields: _sharedFormFields, sharedFieldKeys: _sharedFieldKeys, matchOptionCatalogs: _matchOptionCatalogs, ...persistedPolicy } = next;
   await ref.set({
     creatorMatchPolicy: persistedPolicy,
     updatedAt: FieldValue.serverTimestamp(),
@@ -589,16 +761,60 @@ export async function createCreatorMatch(
   const competitionType = String(input.competitionType ?? '').trim();
 
   const teamModeOptions = config.teamModes ?? DEFAULT_TEAM_MODES;
-  const teamMode = String(input.teamMode ?? teamModeOptions.find((option) => option.enabled !== false)?.id ?? 'squad');
+  const teamMode = String(
+    input.teamMode ??
+      teamModeOptions.find((option) =>
+        input.registrationType !== undefined &&
+        (option.registrationType ?? (option.id === 'solo' ? 'individual' : 'team')) === input.registrationType,
+      )?.id ??
+      teamModeOptions.find((option) => option.enabled !== false)?.id ??
+      'squad',
+  );
   const selectedTeamMode = teamModeOptions.find((option) => option.id === teamMode);
   const registrationType = selectedTeamMode?.registrationType ?? (teamMode === 'solo' ? 'individual' : 'team');
   const teamPlayers = selectedTeamMode?.players ?? (teamMode === 'duo' ? 2 : teamMode === 'solo' ? 1 : 4);
+  const submittedGameSettings = input.gameSettings && typeof input.gameSettings === 'object' && !Array.isArray(input.gameSettings)
+    ? input.gameSettings as Record<string, unknown>
+    : {};
+  const submittedTeamSettings = submittedGameSettings.team && typeof submittedGameSettings.team === 'object'
+    ? submittedGameSettings.team as Record<string, unknown>
+    : {};
+  const selectedMode = String(input.matchType ?? input.gameMode ?? '');
+  const selectedModeOption = (config.matchTypes ?? config.gameModes ?? DEFAULT_MATCH_TYPES).find((option) => option.id === selectedMode);
+  const nativeGameModes: Record<string, string> = {
+    br: 'battle_royale',
+    battle_royale: 'battle_royale',
+    cs: 'clash_squad',
+    clash_squad: 'clash_squad',
+    lone_wolf: 'lone_wolf',
+    craftland: 'craftland',
+    custom: 'custom',
+  };
+  const nativeGameMode = nativeGameModes[selectedMode] ?? 'custom';
+  const nativeTeamModes = new Set(['solo', 'duo', 'squad', 'custom']);
+  const nativeMaps = new Set(['bermuda', 'nexterra', 'purgatory', 'kalahari', 'solara', 'custom']);
+  const selectedMaps = Array.isArray(input.maps) && input.maps.length > 0 ? input.maps.map(String) : input.map ? [String(input.map)] : [];
+  const mapOptions = config.maps ?? DEFAULT_MAPS;
+  const persistedMaps = selectedMaps.map((value) => {
+    const option = mapOptions.find((item) => item.id === value);
+    return {
+      value: nativeMaps.has(value) ? value : 'custom',
+      custom: value === 'custom' ? String(input.customMapName ?? '') : nativeMaps.has(value) ? '' : option?.label ?? value,
+    };
+  });
+  const gameSettingsGroup = (key: string) =>
+    submittedGameSettings[key] && typeof submittedGameSettings[key] === 'object'
+      ? submittedGameSettings[key] as Record<string, unknown>
+      : {};
+  const gameplaySettings = gameSettingsGroup('gameplay');
+  const ruleSettings = gameSettingsGroup('rules');
+  const eventSettings = gameSettingsGroup('event');
 
   const schedule = {
     matchDate: input.matchDate ? String(input.matchDate) : null,
     startTime: String(input.startTime ?? ''),
-    endTime: '',
-    timezone: 'Asia/Kathmandu',
+    endTime: String(input.endTime ?? ''),
+    timezone: String(input.timezone ?? config.fields.timezone?.defaultValue ?? 'Asia/Kathmandu'),
   };
 
   const status = config.requireApproval ? 'draft' : 'active';
@@ -637,11 +853,29 @@ export async function createCreatorMatch(
     announcements: input.announcement ? [{ id: 'creator', title: 'Announcement', body: String(input.announcement), pinned: true }] : [],
     registrationEnabled: true,
     config: {
-      team: { players: teamPlayers },
-      gameMode: String(input.matchType ?? input.gameMode ?? ''),
-      matchType: String(input.matchType ?? input.gameMode ?? ''),
+      gameMode: {
+        value: nativeGameMode,
+        custom: nativeGameMode === 'custom'
+          ? String(input.customGameMode ?? (selectedMode === 'custom' ? '' : selectedModeOption?.label ?? selectedMode))
+          : '',
+      },
+      maps: persistedMaps,
+      team: {
+        mode: nativeTeamModes.has(teamMode) ? teamMode : 'custom',
+        customMode: nativeTeamModes.has(teamMode) ? '' : selectedTeamMode?.label ?? teamMode,
+        players: Number(submittedTeamSettings.players ?? teamPlayers),
+        minLevel: submittedTeamSettings.minLevel == null ? null : Number(submittedTeamSettings.minLevel),
+        spectators: submittedTeamSettings.spectators == null ? null : Number(submittedTeamSettings.spectators),
+        presetMode: String(submittedTeamSettings.presetMode ?? 'classic'),
+      },
+      gameplay: creatorChoiceGroup(gameplaySettings, ['movementSpeed', 'hp', 'jumpHeight', 'ep', 'revival', 'supplyGadget', 'ammoLimit']),
+      rules: creatorChoiceGroup(ruleSettings, ['warChest', 'loadout', 'friendlyFire', 'headshot', 'gunAttributes', 'genericEnemyOutfit', 'inGameMission', 'preciseAim', 'inMatchQuests']),
+      characterSkills: submittedGameSettings.characterSkills == null ? null : MatchConfigChoiceSchema.parse(submittedGameSettings.characterSkills),
+      voice: submittedGameSettings.voice == null ? null : MatchConfigChoiceSchema.parse(submittedGameSettings.voice),
+      environment: submittedGameSettings.environment == null ? null : MatchConfigChoiceSchema.parse(submittedGameSettings.environment),
+      event: creatorChoiceGroup(eventSettings, ['eventGameplay', 'airdrop', 'quitOutPenalty', 'zoneShrinkSpeed', 'vehicles', 'outOfZoneDamage', 'highTierLootZone', 'movingSafeZone', 'deathSpectate', 'switchPositions', 'blockEmulators']),
       customGameMode: String(input.customGameMode ?? ''),
-      map: String(input.map ?? ''),
+      map: selectedMaps[0] ?? '',
       teamMode,
       bannerMediaType,
     },
@@ -659,6 +893,8 @@ export async function createCreatorMatch(
       maps: config.maps ?? DEFAULT_MAPS,
       gameModes: config.matchTypes ?? config.gameModes ?? DEFAULT_GAME_MODES,
       teamModes: config.teamModes ?? DEFAULT_TEAM_MODES,
+      maxPlayerOptions: config.maxPlayerOptions ?? DEFAULT_MAX_PLAYER_OPTIONS,
+      matchSettings: config.matchSettings ?? DEFAULT_CREATOR_MATCH_SETTINGS,
       allowedTypes: config.allowedTypes,
     },
     customValues: sanitizeCustomValues(config, input.customValues, input),
@@ -690,11 +926,12 @@ export async function updateCreatorMatch(creatorUid: string, matchId: string, in
   }
   const validationError = validateCreatorInput(config, input, true);
   if (validationError) throw new ApiError(400, validationError.code, validationError.message);
-  if (input.matchDate !== undefined || input.startTime !== undefined) {
+  if (input.matchDate !== undefined || input.startTime !== undefined || input.timezone !== undefined) {
     const schedule = existingMatch.schedule;
     const startAt = matchStartsAtMs({
       matchDate: input.matchDate === undefined ? schedule.matchDate : String(input.matchDate),
       startTime: input.startTime === undefined ? schedule.startTime : String(input.startTime),
+      timezone: input.timezone === undefined ? schedule.timezone : String(input.timezone),
     });
     if (startAt !== null && startAt <= Date.now()) {
       throw new ApiError(400, 'past_match_date', 'Match date and time must be in the future.');
@@ -702,11 +939,13 @@ export async function updateCreatorMatch(creatorUid: string, matchId: string, in
   }
   if (input.registrationClosesAt !== undefined) {
     const closeAt = String(input.registrationClosesAt);
-    const closeTime = matchStartsAtMs({ matchDate: closeAt.slice(0, 10), startTime: closeAt.slice(11) });
     const schedule = existingMatch.schedule;
+    const timezone = String(input.timezone ?? schedule.timezone ?? 'Asia/Kathmandu');
+    const closeTime = matchStartsAtMs({ matchDate: closeAt.slice(0, 10), startTime: closeAt.slice(11), timezone });
     const startAt = matchStartsAtMs({
       matchDate: input.matchDate === undefined ? schedule.matchDate : String(input.matchDate),
       startTime: input.startTime === undefined ? schedule.startTime : String(input.startTime),
+      timezone: input.timezone === undefined ? schedule.timezone : String(input.timezone),
     });
     if (closeTime !== null && closeTime <= Date.now()) {
       throw new ApiError(400, 'past_registration_deadline', 'Registration deadline must be in the future.');
@@ -737,19 +976,55 @@ export async function updateCreatorMatch(creatorUid: string, matchId: string, in
     const currentValues = (existingMatch as unknown as { customValues?: Record<string, unknown> }).customValues ?? {};
     patch.customValues = { ...currentValues, ...sanitizeCustomValues(config, input.customValues, input) };
   }
-  if (input.matchType !== undefined || input.gameMode !== undefined || input.customGameMode !== undefined || input.map !== undefined || input.bannerMediaType !== undefined || input.coverImageUrl !== undefined || input.videoUrl !== undefined) {
+  if (
+    input.matchType !== undefined || input.gameMode !== undefined || input.customGameMode !== undefined ||
+    input.map !== undefined || input.maps !== undefined || input.customMapName !== undefined ||
+    input.gameSettings !== undefined || input.bannerMediaType !== undefined || input.coverImageUrl !== undefined || input.videoUrl !== undefined
+  ) {
     const m = await getMatchView(matchId);
-    patch.config = {
-      ...((m as unknown as { config?: Record<string, unknown> }).config ?? {}),
-      ...(input.matchType !== undefined || input.gameMode !== undefined
-        ? { matchType: input.matchType ?? input.gameMode, gameMode: input.matchType ?? input.gameMode }
-        : {}),
-      ...(input.customGameMode !== undefined ? { customGameMode: input.customGameMode } : {}),
-      ...(input.map !== undefined ? { map: input.map } : {}),
-      ...((input.bannerMediaType !== undefined || input.videoUrl !== undefined || input.coverImageUrl !== undefined)
-        ? { bannerMediaType: input.bannerMediaType ?? (input.videoUrl !== undefined ? 'video' : 'image') }
-        : {}),
-    };
+    const existingConfig = (m as unknown as { config?: Record<string, unknown> }).config ?? {};
+    const nextConfig: Record<string, unknown> = { ...existingConfig };
+    const selectedMode = String(input.matchType ?? input.gameMode ?? existingConfig.matchType ?? existingConfig.gameMode ?? '');
+    if (input.matchType !== undefined || input.gameMode !== undefined || input.customGameMode !== undefined) {
+      const option = (config.matchTypes ?? config.gameModes ?? DEFAULT_MATCH_TYPES).find((item) => item.id === selectedMode);
+      const nativeModes: Record<string, string> = { br: 'battle_royale', battle_royale: 'battle_royale', cs: 'clash_squad', clash_squad: 'clash_squad', lone_wolf: 'lone_wolf', craftland: 'craftland', custom: 'custom' };
+      const value = nativeModes[selectedMode] ?? 'custom';
+      nextConfig.gameMode = {
+        value,
+        custom: value === 'custom' ? String(input.customGameMode ?? (selectedMode === 'custom' ? '' : option?.label ?? selectedMode)) : '',
+      };
+      nextConfig.matchType = selectedMode;
+      nextConfig.customGameMode = String(input.customGameMode ?? '');
+    }
+    if (input.maps !== undefined || input.map !== undefined) {
+      const selectedMaps = Array.isArray(input.maps) && input.maps.length > 0 ? input.maps.map(String) : input.map ? [String(input.map)] : [];
+      const mapOptions = config.maps ?? DEFAULT_MAPS;
+      const validNativeMaps = new Set(['bermuda', 'nexterra', 'purgatory', 'kalahari', 'solara', 'custom']);
+      nextConfig.maps = selectedMaps.map((value) => ({
+        value: validNativeMaps.has(value) ? value : 'custom',
+        custom: value === 'custom' ? String(input.customMapName ?? '') : validNativeMaps.has(value) ? '' : mapOptions.find((item) => item.id === value)?.label ?? value,
+      }));
+      nextConfig.map = selectedMaps[0] ?? '';
+    }
+    if (input.gameSettings && typeof input.gameSettings === 'object' && !Array.isArray(input.gameSettings)) {
+      const settings = input.gameSettings as Record<string, unknown>;
+      for (const group of ['team', 'gameplay', 'rules', 'event']) {
+        const values = settings[group];
+        if (values && typeof values === 'object' && !Array.isArray(values)) {
+          nextConfig[group] = {
+            ...((existingConfig[group] as Record<string, unknown> | undefined) ?? {}),
+            ...(values as Record<string, unknown>),
+          };
+        }
+      }
+      for (const key of ['characterSkills', 'voice', 'environment']) {
+        if (settings[key] !== undefined) nextConfig[key] = settings[key];
+      }
+    }
+    if (input.bannerMediaType !== undefined || input.videoUrl !== undefined || input.coverImageUrl !== undefined) {
+      nextConfig.bannerMediaType = input.bannerMediaType ?? (input.videoUrl !== undefined ? 'video' : 'image');
+    }
+    patch.config = nextConfig;
   }
   if (input.competitionType !== undefined) {
     if (!config.allowedTypes.includes(String(input.competitionType))) {
@@ -757,12 +1032,14 @@ export async function updateCreatorMatch(creatorUid: string, matchId: string, in
     }
     patch.competitionType = input.competitionType;
   }
-  if (input.matchDate !== undefined || input.startTime !== undefined) {
+  if (input.matchDate !== undefined || input.startTime !== undefined || input.endTime !== undefined || input.timezone !== undefined) {
     const m = await getMatchView(matchId);
     patch.schedule = {
       ...(m as unknown as { schedule?: Record<string, unknown> }).schedule,
       ...(input.matchDate !== undefined ? { matchDate: input.matchDate } : {}),
       ...(input.startTime !== undefined ? { startTime: input.startTime } : {}),
+      ...(input.endTime !== undefined ? { endTime: input.endTime } : {}),
+      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
     };
   }
   if (Object.keys(patch).length === 0) {
@@ -785,8 +1062,8 @@ export async function setCreatorMatchStatus(creatorUid: string, matchId: string,
     if (current === 'expired') throw new ApiError(409, 'expired_cannot_cancel', 'An expired match cannot be cancelled.');
     if (current === 'success' || current === 'cancelled') throw new ApiError(409, 'final_status', 'This match is already finalised.');
     // Cancel only BEFORE the scheduled start time (server-authoritative).
-    const sch = (match as unknown as { schedule?: { matchDate?: string | null; startTime?: string } }).schedule ?? {};
-    const startsAt = matchStartsAtMs({ matchDate: sch.matchDate ?? null, startTime: sch.startTime ?? '' });
+    const sch = (match as unknown as { schedule?: { matchDate?: string | null; startTime?: string; timezone?: string } }).schedule ?? {};
+    const startsAt = matchStartsAtMs({ matchDate: sch.matchDate ?? null, startTime: sch.startTime ?? '', timezone: sch.timezone });
     if (startsAt !== null && Date.now() >= startsAt) {
       throw new ApiError(409, 'start_passed', 'The match has started — it can no longer be cancelled.');
     }

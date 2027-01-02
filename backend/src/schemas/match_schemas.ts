@@ -188,11 +188,11 @@ export const OrganizerSchema = z
 /* Match configuration (the configurable match settings builder)       */
 /* ------------------------------------------------------------------ */
 
-const ChoiceSchema = z.union([
+export const MatchConfigChoiceSchema = z.union([
   z.object({ kind: z.literal('preset'), value: z.string().trim().max(80) }),
   z.object({ kind: z.literal('custom'), value: z.string().trim().max(200) }),
 ]);
-export type ConfigChoice = z.infer<typeof ChoiceSchema>;
+export type ConfigChoice = z.infer<typeof MatchConfigChoiceSchema>;
 
 export const MatchConfigSchema = z
   .object({
@@ -225,27 +225,27 @@ export const MatchConfigSchema = z
       .default({ mode: 'squad', customMode: '', players: 4, minLevel: null, spectators: null, presetMode: 'classic' }),
     gameplay: z
       .object({
-        movementSpeed: ChoiceSchema.nullable().default(null),
-        hp: ChoiceSchema.nullable().default(null),
-        jumpHeight: ChoiceSchema.nullable().default(null),
-        ep: ChoiceSchema.nullable().default(null),
-        revival: ChoiceSchema.nullable().default(null),
-        supplyGadget: ChoiceSchema.nullable().default(null),
-        ammoLimit: ChoiceSchema.nullable().default(null),
+        movementSpeed: MatchConfigChoiceSchema.nullable().default(null),
+        hp: MatchConfigChoiceSchema.nullable().default(null),
+        jumpHeight: MatchConfigChoiceSchema.nullable().default(null),
+        ep: MatchConfigChoiceSchema.nullable().default(null),
+        revival: MatchConfigChoiceSchema.nullable().default(null),
+        supplyGadget: MatchConfigChoiceSchema.nullable().default(null),
+        ammoLimit: MatchConfigChoiceSchema.nullable().default(null),
       })
       .strict()
       .default({ movementSpeed: null, hp: null, jumpHeight: null, ep: null, revival: null, supplyGadget: null, ammoLimit: null }),
     rules: z
       .object({
-        warChest: ChoiceSchema.nullable().default(null),
-        loadout: ChoiceSchema.nullable().default(null),
-        friendlyFire: ChoiceSchema.nullable().default(null),
-        headshot: ChoiceSchema.nullable().default(null),
-        gunAttributes: ChoiceSchema.nullable().default(null),
-        genericEnemyOutfit: ChoiceSchema.nullable().default(null),
-        inGameMission: ChoiceSchema.nullable().default(null),
-        preciseAim: ChoiceSchema.nullable().default(null),
-        inMatchQuests: ChoiceSchema.nullable().default(null),
+        warChest: MatchConfigChoiceSchema.nullable().default(null),
+        loadout: MatchConfigChoiceSchema.nullable().default(null),
+        friendlyFire: MatchConfigChoiceSchema.nullable().default(null),
+        headshot: MatchConfigChoiceSchema.nullable().default(null),
+        gunAttributes: MatchConfigChoiceSchema.nullable().default(null),
+        genericEnemyOutfit: MatchConfigChoiceSchema.nullable().default(null),
+        inGameMission: MatchConfigChoiceSchema.nullable().default(null),
+        preciseAim: MatchConfigChoiceSchema.nullable().default(null),
+        inMatchQuests: MatchConfigChoiceSchema.nullable().default(null),
       })
       .strict()
       .default({
@@ -259,22 +259,22 @@ export const MatchConfigSchema = z
         preciseAim: null,
         inMatchQuests: null,
       }),
-    characterSkills: ChoiceSchema.nullable().default(null),
-    voice: ChoiceSchema.nullable().default(null),
-    environment: ChoiceSchema.nullable().default(null),
+    characterSkills: MatchConfigChoiceSchema.nullable().default(null),
+    voice: MatchConfigChoiceSchema.nullable().default(null),
+    environment: MatchConfigChoiceSchema.nullable().default(null),
     event: z
       .object({
-        eventGameplay: ChoiceSchema.nullable().default(null),
-        airdrop: ChoiceSchema.nullable().default(null),
-        quitOutPenalty: ChoiceSchema.nullable().default(null),
-        zoneShrinkSpeed: ChoiceSchema.nullable().default(null),
-        vehicles: ChoiceSchema.nullable().default(null),
-        outOfZoneDamage: ChoiceSchema.nullable().default(null),
-        highTierLootZone: ChoiceSchema.nullable().default(null),
-        movingSafeZone: ChoiceSchema.nullable().default(null),
-        deathSpectate: ChoiceSchema.nullable().default(null),
-        switchPositions: ChoiceSchema.nullable().default(null),
-        blockEmulators: ChoiceSchema.nullable().default(null),
+        eventGameplay: MatchConfigChoiceSchema.nullable().default(null),
+        airdrop: MatchConfigChoiceSchema.nullable().default(null),
+        quitOutPenalty: MatchConfigChoiceSchema.nullable().default(null),
+        zoneShrinkSpeed: MatchConfigChoiceSchema.nullable().default(null),
+        vehicles: MatchConfigChoiceSchema.nullable().default(null),
+        outOfZoneDamage: MatchConfigChoiceSchema.nullable().default(null),
+        highTierLootZone: MatchConfigChoiceSchema.nullable().default(null),
+        movingSafeZone: MatchConfigChoiceSchema.nullable().default(null),
+        deathSpectate: MatchConfigChoiceSchema.nullable().default(null),
+        switchPositions: MatchConfigChoiceSchema.nullable().default(null),
+        blockEmulators: MatchConfigChoiceSchema.nullable().default(null),
       })
       .strict()
       .default({
@@ -652,6 +652,8 @@ export const CREATOR_FORM_FIELDS = [
   'matchType',
   'gameMode',
   'map',
+  'endTime',
+  'timezone',
   'teamMode',
   'registrationType',
   'maxPlayers',
@@ -743,6 +745,8 @@ export const CreatorMatchConfigSchema = z
     allowedTypes: z.array(z.string().trim().min(2).max(40)).max(20).default(['fun', 'giveaway']),
     /** Per-built-in-field config: enabled / required / custom label. */
     fields: z.record(z.string(), CreatorFieldConfigSchema).default({}),
+    /** Admin-controlled Admin Match settings creators may configure. */
+    matchSettings: z.array(z.string().trim().min(1).max(64)).max(80).optional(),
     /** Dynamic admin-defined custom fields (the form builder). */
     formFields: z.array(CreatorFieldDefSchema).max(80).optional(),
     /** Shared match-definition field IDs available to this creator form. */
@@ -752,6 +756,7 @@ export const CreatorMatchConfigSchema = z
     maps: z.array(CreatorOptionSchema).max(40).optional(),
     gameModes: z.array(CreatorOptionSchema).max(30).optional(),
     teamModes: z.array(CreatorOptionSchema).max(20).optional(),
+    maxPlayerOptions: z.array(z.number().int().min(1).max(10000)).min(1).max(30).optional(),
     allowedBannerMediaTypes: z.array(z.enum(['image', 'video'])).min(1).max(2).optional(),
     maxMediaSizeMb: z.number().int().min(1).max(25).optional(),
     /** Whether creator matches need admin approval before going live. */
@@ -778,6 +783,12 @@ export const CreatorMatchConfigSchema = z
     }
     if (new Set(categories).size !== categories.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['allowedTypes'], message: 'Match categories must be unique.' });
+    }
+    if (config.matchSettings && new Set(config.matchSettings).size !== config.matchSettings.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['matchSettings'], message: 'Match settings must be unique.' });
+    }
+    if (config.maxPlayerOptions && new Set(config.maxPlayerOptions).size !== config.maxPlayerOptions.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['maxPlayerOptions'], message: 'Max player options must be unique.' });
     }
     if (config.teamModes !== undefined && config.enabled !== false && config.fields?.teamMode?.enabled !== false && config.teamModes.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['teamModes'], message: 'At least one participation mode is required while the field is visible.' });
@@ -878,6 +889,8 @@ export const CreatorMatchInputSchema = z
     gameMode: z.string().trim().max(40).optional(),
     customGameMode: z.string().trim().max(80).optional(),
     map: z.string().trim().max(40).optional(),
+    maps: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+    customMapName: z.string().trim().max(80).optional(),
     teamMode: z.string().trim().max(40).optional(),
     /** Solo = individual registration; Duo/Squad = team registration. */
     registrationType: z.enum(['individual', 'team']).optional(),
@@ -887,7 +900,53 @@ export const CreatorMatchInputSchema = z
     maxTeams: z.number().int().min(1).max(10000).nullable().optional(),
     matchDate: z.string().trim().max(40).optional(),
     startTime: z.string().trim().max(20).optional(),
+    endTime: z.string().trim().max(20).optional(),
+    timezone: z.string().trim().max(60).optional(),
     registrationClosesAt: z.string().trim().max(40).optional(),
+    gameSettings: z.object({
+      team: z.object({
+        players: z.number().int().min(1).max(60).optional(),
+        minLevel: z.number().int().min(0).max(100).nullable().optional(),
+        spectators: z.number().int().min(0).max(200).nullable().optional(),
+        presetMode: z.enum(['classic', 'custom']).optional(),
+      }).strict().optional(),
+      gameplay: z.object({
+        movementSpeed: MatchConfigChoiceSchema.nullable().optional(),
+        hp: MatchConfigChoiceSchema.nullable().optional(),
+        jumpHeight: MatchConfigChoiceSchema.nullable().optional(),
+        ep: MatchConfigChoiceSchema.nullable().optional(),
+        revival: MatchConfigChoiceSchema.nullable().optional(),
+        supplyGadget: MatchConfigChoiceSchema.nullable().optional(),
+        ammoLimit: MatchConfigChoiceSchema.nullable().optional(),
+      }).strict().optional(),
+      rules: z.object({
+        warChest: MatchConfigChoiceSchema.nullable().optional(),
+        loadout: MatchConfigChoiceSchema.nullable().optional(),
+        friendlyFire: MatchConfigChoiceSchema.nullable().optional(),
+        headshot: MatchConfigChoiceSchema.nullable().optional(),
+        gunAttributes: MatchConfigChoiceSchema.nullable().optional(),
+        genericEnemyOutfit: MatchConfigChoiceSchema.nullable().optional(),
+        inGameMission: MatchConfigChoiceSchema.nullable().optional(),
+        preciseAim: MatchConfigChoiceSchema.nullable().optional(),
+        inMatchQuests: MatchConfigChoiceSchema.nullable().optional(),
+      }).strict().optional(),
+      characterSkills: MatchConfigChoiceSchema.nullable().optional(),
+      voice: MatchConfigChoiceSchema.nullable().optional(),
+      environment: MatchConfigChoiceSchema.nullable().optional(),
+      event: z.object({
+        eventGameplay: MatchConfigChoiceSchema.nullable().optional(),
+        airdrop: MatchConfigChoiceSchema.nullable().optional(),
+        quitOutPenalty: MatchConfigChoiceSchema.nullable().optional(),
+        zoneShrinkSpeed: MatchConfigChoiceSchema.nullable().optional(),
+        vehicles: MatchConfigChoiceSchema.nullable().optional(),
+        outOfZoneDamage: MatchConfigChoiceSchema.nullable().optional(),
+        highTierLootZone: MatchConfigChoiceSchema.nullable().optional(),
+        movingSafeZone: MatchConfigChoiceSchema.nullable().optional(),
+        deathSpectate: MatchConfigChoiceSchema.nullable().optional(),
+        switchPositions: MatchConfigChoiceSchema.nullable().optional(),
+        blockEmulators: MatchConfigChoiceSchema.nullable().optional(),
+      }).strict().optional(),
+    }).strict().optional(),
     rulesText: z.string().trim().max(4000).optional(),
     announcement: z.string().trim().max(500).optional(),
     /** Values for the admin-defined dynamic fields, keyed by field `key`. */
@@ -908,11 +967,26 @@ export const CreatorMatchInputSchema = z
     };
     validateMediaUrl(input.coverImageUrl, 'coverImageUrl');
     validateMediaUrl(input.videoUrl, 'videoUrl');
+    if (input.maps && new Set(input.maps).size !== input.maps.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['maps'], message: 'Map selections must be unique.' });
+    }
+    const selectedMaps = input.maps?.length ? input.maps : input.map ? [input.map] : [];
+    if (selectedMaps.includes('custom') && !input.customMapName?.trim()) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['customMapName'], message: 'Enter the custom map name.' });
+    }
+    if (input.customMapName && !selectedMaps.includes('custom')) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['customMapName'], message: 'Custom map name is only allowed when Custom Map is selected.' });
+    }
     if (input.bannerMediaType === 'video' && input.coverImageUrl) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['coverImageUrl'], message: 'An image URL cannot be used with a video banner.' });
     }
     if (input.bannerMediaType === 'image' && input.videoUrl) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['videoUrl'], message: 'A video URL cannot be used with an image banner.' });
+    }
+    for (const field of ['startTime', 'endTime'] as const) {
+      if (input[field] && !/^([01]\d|2[0-3]):[0-5]\d$/.test(input[field]!)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field === 'startTime' ? 'Start' : 'End'} time must be in HH:MM format.` });
+      }
     }
   });
 
