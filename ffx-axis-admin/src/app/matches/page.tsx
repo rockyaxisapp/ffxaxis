@@ -20,10 +20,9 @@ import { MatchReportsPanel } from './MatchReportsPanel';
 import { MatchCredentialsPanel } from './MatchCredentialsPanel';
 import { CompetitiveMatchesPanel, CompetitionTypesPanel } from './CompetitiveMatchesPanels';
 import { buildPayload, emptyForm, useMatchConfigData, type MatchFormState } from './match-form';
-import { CreatorMatchesManagementPanel } from '../creator-matches/CreatorMatchesManagementPanel';
-import { CreatorMatchFormBuilderPanel } from '../creator-matches/form/CreatorMatchFormBuilderPanel';
+import { CreatorManagementWorkspace } from './CreatorManagementWorkspace';
 
-type Tab = 'dashboard' | 'matches' | 'competitive' | 'create' | 'creatorMatches' | 'creatorForm' | 'credentials' | 'reports' | 'categories' | 'competitionTypes' | 'settings' | 'fields' | 'disputes';
+type Tab = 'dashboard' | 'matches' | 'competitive' | 'create' | 'creatorManagement' | 'credentials' | 'reports' | 'categories' | 'competitionTypes' | 'settings' | 'fields' | 'disputes';
 type TabGroup = 'matches' | 'creators' | 'configuration' | 'operations';
 
 const TAB_GROUPS: { id: TabGroup; label: string; description: string; defaultTab: Tab; tabs: { id: Tab; label: string }[] }[] = [
@@ -41,13 +40,10 @@ const TAB_GROUPS: { id: TabGroup; label: string; description: string; defaultTab
   },
   {
     id: 'creators',
-    label: 'Creator Controls',
-    description: 'Manage creator-hosted matches, creator permissions, and the creator-facing form.',
-    defaultTab: 'creatorMatches',
-    tabs: [
-      { id: 'creatorMatches', label: 'Creator Match Management' },
-      { id: 'creatorForm', label: 'Creator Form Builder' },
-    ],
+    label: 'Creator Management',
+    description: 'Manage creator access and build the creator match form in one guided workspace.',
+    defaultTab: 'creatorManagement',
+    tabs: [{ id: 'creatorManagement', label: 'Creator Management' }],
   },
   {
     id: 'configuration',
@@ -195,8 +191,7 @@ export default function MatchesAdminPage() {
 
   useEffect(() => {
     const section = new URLSearchParams(window.location.search).get('section');
-    if (section === 'creator-matches') setTab('creatorMatches');
-    if (section === 'creator-form') setTab('creatorForm');
+    if (section === 'creator-matches' || section === 'creator-form') setTab('creatorManagement');
   }, []);
 
   useEffect(() => {
@@ -237,9 +232,13 @@ export default function MatchesAdminPage() {
     setTab(nextTab);
     if (nextTab !== 'matches') setSelectedId(null);
     const url = new URL(window.location.href);
-    if (nextTab === 'creatorMatches') url.searchParams.set('section', 'creator-matches');
-    else if (nextTab === 'creatorForm') url.searchParams.set('section', 'creator-form');
-    else url.searchParams.delete('section');
+    if (nextTab === 'creatorManagement') {
+      if (!['creator-matches', 'creator-form'].includes(url.searchParams.get('section') ?? '')) {
+        url.searchParams.set('section', 'creator-matches');
+      }
+    } else {
+      url.searchParams.delete('section');
+    }
     window.history.replaceState(null, '', url);
   };
 
@@ -483,8 +482,7 @@ export default function MatchesAdminPage() {
       ) : null}
 
       {tab === 'competitive' ? <CompetitiveMatchesPanel onNotice={onNotice} onError={onError} onOpenMatch={(id) => { setSelectedId(id); setTab('matches'); }} /> : null}
-      {tab === 'creatorMatches' ? <CreatorMatchesManagementPanel /> : null}
-      {tab === 'creatorForm' ? <CreatorMatchFormBuilderPanel /> : null}
+      {tab === 'creatorManagement' ? <CreatorManagementWorkspace /> : null}
       {tab === 'competitionTypes' ? <CompetitionTypesPanel onNotice={onNotice} onError={onError} /> : null}
 
       {tab === 'credentials' ? <MatchCredentialsPanel onNotice={onNotice} onError={onError} /> : null}

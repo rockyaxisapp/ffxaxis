@@ -6,29 +6,18 @@ import { apiRequest } from '@/lib/api';
 import { Notice, PageHeader } from '@/lib/components';
 import { setCreatorMatchPermission } from '@/lib/match-api';
 
-interface FieldCfg {
-  enabled: boolean;
-  required: boolean;
-  label?: string;
-}
 interface Config {
   enabled: boolean;
   allowedTypes: string[];
-  fields: Record<string, FieldCfg>;
   requireApproval: boolean;
   maxMatchesPerCreator?: number;
 }
-const FIELD_KEYS = [
-  'title', 'description', 'coverImageUrl', 'competitionType', 'gameMode', 'map', 'teamMode',
-  'registrationType', 'maxPlayers', 'maxTeams', 'matchDate', 'startTime', 'registrationClosesAt',
-  'rulesText', 'announcement',
-];
-
 export function CreatorMatchesManagementPanel() {
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [permissionSaving, setPermissionSaving] = useState(false);
   const [typesText, setTypesText] = useState('');
   const [uid, setUid] = useState('');
 
@@ -57,7 +46,6 @@ export function CreatorMatchesManagementPanel() {
         body: {
           enabled: config.enabled,
           allowedTypes,
-          fields: config.fields,
           requireApproval: config.requireApproval,
           maxMatchesPerCreator: config.maxMatchesPerCreator ?? 0,
         },
@@ -71,22 +59,20 @@ export function CreatorMatchesManagementPanel() {
     }
   };
 
-  const setField = (key: string, patch: Partial<FieldCfg>) => {
-    if (!config) return;
-    setConfig({ ...config, fields: { ...config.fields, [key]: { ...(config.fields[key] ?? { enabled: true, required: false }), ...patch } } });
-  };
-
   const setPermission = async (allowed: boolean) => {
     if (!uid.trim()) {
       setError('Enter a creator user ID first.');
       return;
     }
+    setPermissionSaving(true);
     try {
       await setCreatorMatchPermission(uid.trim(), allowed);
       setNotice(`Creator match permission ${allowed ? 'enabled' : 'disabled'} for ${uid.trim()}`);
       setUid('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed');
+    } finally {
+      setPermissionSaving(false);
     }
   };
 
@@ -111,26 +97,7 @@ export function CreatorMatchesManagementPanel() {
             <label className="label">Allowed creator match types (comma separated)</label>
             <input className="input" value={typesText} onChange={(e) => setTypesText(e.target.value)} placeholder="fun, giveaway" />
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr><th className="p-1 text-left">Field</th><th className="p-1">Enabled</th><th className="p-1">Required</th><th className="p-1 text-left">Custom label</th></tr>
-              </thead>
-              <tbody>
-                {FIELD_KEYS.map((key) => {
-                  const f = config.fields[key] ?? { enabled: true, required: false };
-                  return (
-                    <tr key={key}>
-                      <td className="p-1 font-semibold">{key}</td>
-                      <td className="p-1 text-center"><input type="checkbox" checked={f.enabled !== false} onChange={(e) => setField(key, { enabled: e.target.checked })} /></td>
-                      <td className="p-1 text-center"><input type="checkbox" checked={f.required === true} onChange={(e) => setField(key, { required: e.target.checked })} /></td>
-                      <td className="p-1"><input className="input" value={f.label ?? ''} onChange={(e) => setField(key, { label: e.target.value })} placeholder={key} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <p className="text-xs text-slate-400">Configure all creator-facing fields, media, and game options in the Build the Form step.</p>
           <button className="btn-primary" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save configuration'}</button>
         </div>
       ) : null}
@@ -140,8 +107,8 @@ export function CreatorMatchesManagementPanel() {
         <p className="text-xs text-slate-400">Block or restore a user’s ability to create future creator matches. Existing matches stay manageable from All Matches.</p>
         <div className="flex flex-wrap gap-2">
           <input className="input max-w-md" placeholder="Creator user ID (UID)" value={uid} onChange={(e) => setUid(e.target.value)} />
-          <button className="btn-secondary" onClick={() => void setPermission(true)}>Enable</button>
-          <button className="btn-secondary" onClick={() => void setPermission(false)}>Disable</button>
+          <button className="btn-secondary" disabled={permissionSaving} onClick={() => void setPermission(true)}>{permissionSaving ? 'Saving…' : 'Allow creation'}</button>
+          <button className="btn-danger" disabled={permissionSaving} onClick={() => void setPermission(false)}>{permissionSaving ? 'Saving…' : 'Block creation'}</button>
         </div>
       </div>
 

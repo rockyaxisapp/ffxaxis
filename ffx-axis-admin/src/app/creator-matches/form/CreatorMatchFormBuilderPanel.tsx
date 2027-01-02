@@ -46,8 +46,6 @@ interface ConditionalRule {
   actions: { type: 'show' | 'hide' | 'require' | 'optional' | 'enable' | 'disable'; targets: string[] }[];
 }
 interface Config {
-  enabled: boolean;
-  allowedTypes: string[];
   fields: Record<string, { enabled: boolean; required: boolean; label?: string; description?: string; placeholder?: string; defaultValue?: string | number | boolean | string[] }>;
   formFields?: FieldDef[];
   sharedFormFields?: FieldDef[];
@@ -58,9 +56,7 @@ interface Config {
   teamModes?: OptionItem[];
   allowedBannerMediaTypes?: ('image' | 'video')[];
   maxMediaSizeMb?: number;
-  maxMatchesPerCreator?: number;
   conditionalRules?: ConditionalRule[];
-  requireApproval: boolean;
 }
 
 const FIELD_TYPES = [
@@ -68,6 +64,13 @@ const FIELD_TYPES = [
   'date', 'time', 'datetime', 'image_upload', 'video_upload', 'image_url', 'video_url', 'toggle',
 ];
 const SELECTION_TYPES = ['select', 'single_choice', 'multi_choice'];
+type BuilderSection = 'fields' | 'options' | 'media' | 'rules';
+const BUILDER_SECTIONS: { id: BuilderSection; label: string; description: string }[] = [
+  { id: 'fields', label: 'Form fields', description: 'Choose what creators fill in and which fields are required.' },
+  { id: 'options', label: 'Game options', description: 'Manage match types, maps, game modes, and team sizes.' },
+  { id: 'media', label: 'Banner media', description: 'Choose image/video support and upload size limits.' },
+  { id: 'rules', label: 'Advanced rules', description: 'Show, hide, or require fields based on creator answers.' },
+];
 
 const labelFor = (s: string) => s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const isLeafCondition = (condition: ConditionExpr | LeafCondition): condition is LeafCondition => 'field' in condition;
@@ -97,6 +100,7 @@ function replaceFirstLeafCondition(expr: ConditionExpr, patch: Partial<LeafCondi
 
 export function CreatorMatchFormBuilderPanel() {
   const [config, setConfig] = useState<Config | null>(null);
+  const [section, setSection] = useState<BuilderSection>('fields');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -116,7 +120,6 @@ export function CreatorMatchFormBuilderPanel() {
         teamModes: data.config.teamModes ?? [],
         allowedBannerMediaTypes: data.config.allowedBannerMediaTypes ?? ['image', 'video'],
         maxMediaSizeMb: data.config.maxMediaSizeMb ?? 25,
-        maxMatchesPerCreator: data.config.maxMatchesPerCreator ?? 0,
         conditionalRules: data.config.conditionalRules ?? [],
       });
     } catch (err) {
@@ -143,12 +146,8 @@ export function CreatorMatchFormBuilderPanel() {
           teamModes: config.teamModes ?? [],
           allowedBannerMediaTypes: config.allowedBannerMediaTypes ?? ['image', 'video'],
           maxMediaSizeMb: config.maxMediaSizeMb ?? 25,
-          maxMatchesPerCreator: config.maxMatchesPerCreator ?? 0,
-          allowedTypes: config.allowedTypes,
           fields: config.fields,
           conditionalRules: config.conditionalRules ?? [],
-          enabled: config.enabled,
-          requireApproval: config.requireApproval,
         },
       });
       setNotice('Creator form saved');
@@ -251,14 +250,27 @@ export function CreatorMatchFormBuilderPanel() {
 
   return (
     <>
-      <PageHeader title="Creator Match Form Builder" subtitle="Fully dynamic creator creation form — add/edit/reorder fields and game options" action={<button className="btn-secondary" onClick={() => void load()}>Refresh</button>} />
+      <PageHeader title="Build the creator form" subtitle="Set the creator-facing fields, game options, media choices, and rules." action={<button className="btn-secondary" onClick={() => void load()}>Refresh</button>} />
       {error ? <Notice kind="error">{error}</Notice> : null}
       {notice ? <Notice kind="success">{notice}</Notice> : null}
 
-      <div className="card mt-4 space-y-3">
-        <h2 className="text-lg font-bold">Form and media settings</h2>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={config.enabled} onChange={(e) => setConfig({ ...config, enabled: e.target.checked })} />Allow creator match creation</label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={config.requireApproval} onChange={(e) => setConfig({ ...config, requireApproval: e.target.checked })} />Require admin approval before publishing</label>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {BUILDER_SECTIONS.map((item) => (
+          <button
+            key={item.id}
+            className={`rounded-lg border p-3 text-left transition ${section === item.id ? 'border-primary bg-primary/10' : 'border-border bg-raised hover:border-primary'}`}
+            onClick={() => setSection(item.id)}
+            aria-current={section === item.id ? 'step' : undefined}
+          >
+            <span className={`block text-sm font-bold ${section === item.id ? 'text-primaryBright' : 'text-slate-200'}`}>{item.label}</span>
+            <span className="mt-1 block text-xs text-slate-400">{item.description}</span>
+          </button>
+        ))}
+      </div>
+
+      {section === 'media' ? <div className="card mt-4 space-y-3">
+        <h2 className="text-lg font-bold">Banner media settings</h2>
+        <p className="text-xs text-slate-400">Control which banner media creators may use and the maximum upload size.</p>
         <div>
           <p className="mb-2 text-sm font-semibold">Banner media types</p>
           {(['image', 'video'] as const).map((type) => (
@@ -280,22 +292,10 @@ export function CreatorMatchFormBuilderPanel() {
           Maximum upload size (MB)
           <input type="number" min={1} max={25} className="input" style={{ width: 90 }} value={config.maxMediaSizeMb ?? 25} onChange={(e) => setConfig({ ...config, maxMediaSizeMb: Number(e.target.value) || 1 })} />
         </label>
-        <label className="flex items-center gap-2 text-sm">
-          Maximum matches per creator (0 = unlimited)
-          <input type="number" min={0} max={10000} className="input" style={{ width: 110 }} value={config.maxMatchesPerCreator ?? 0} onChange={(e) => setConfig({ ...config, maxMatchesPerCreator: Number(e.target.value) || 0 })} />
-        </label>
-        <div className="space-y-2">
-          <p className="text-sm font-semibold">Available match categories</p>
-          {(config.allowedTypes ?? []).map((type, i) => (
-            <div key={`${i}-${type}`} className="flex items-center gap-2">
-              <input className="input" value={type} onChange={(e) => setConfig({ ...config, allowedTypes: config.allowedTypes.map((v, idx) => idx === i ? e.target.value : v) })} />
-              <button className="btn-secondary btn-sm" onClick={() => setConfig({ ...config, allowedTypes: config.allowedTypes.filter((_, idx) => idx !== i) })}>Remove</button>
-            </div>
-          ))}
-          <button className="btn-secondary btn-sm" onClick={() => setConfig({ ...config, allowedTypes: [...config.allowedTypes, 'custom'] })}>+ Add category</button>
-        </div>
-      </div>
+      </div> : null}
 
+      {section === 'fields' ? (
+      <>
       <div className="card mt-4 space-y-2">
         <h2 className="text-lg font-bold">Built-in creation fields</h2>
         {Object.entries(config.fields).map(([key, field]) => (
@@ -334,7 +334,10 @@ export function CreatorMatchFormBuilderPanel() {
           </div>
         ))}
       </div>
+      </>
+      ) : null}
 
+      {section === 'rules' ? (
       <div className="card mt-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold">Conditional rules</h2>
@@ -386,7 +389,9 @@ export function CreatorMatchFormBuilderPanel() {
         })}
         {rules.length === 0 ? <p className="text-xs text-slate-400">No conditional rules.</p> : null}
       </div>
+      ) : null}
 
+      {section === 'fields' ? (
       <div className="card mt-4 space-y-2">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold">Dynamic fields ({fields.length})</h2>
@@ -463,11 +468,16 @@ export function CreatorMatchFormBuilderPanel() {
         ))}
         {fields.length === 0 ? <p className="text-xs text-slate-400">No dynamic fields yet — creators only see the built-in fields.</p> : null}
       </div>
+      ) : null}
 
-      {optionList('matchTypes', 'Game types (BR, CS, Lone Wolf, Craftland…)')}
-      {optionList('maps', 'Maps (Bermuda, Purgatory, …)')}
-      {optionList('gameModes', 'Game modes')}
-      {optionList('teamModes', 'Participation modes (solo / duo / squad and custom)')}
+      {section === 'options' ? (
+        <div className="mt-4 space-y-4">
+          {optionList('matchTypes', 'Game types (BR, CS, Lone Wolf, Craftland…)')}
+          {optionList('maps', 'Maps (Bermuda, Purgatory, …)')}
+          {optionList('gameModes', 'Game modes')}
+          {optionList('teamModes', 'Participation modes (solo / duo / squad and custom)')}
+        </div>
+      ) : null}
 
       <div className="mt-4">
         <button className="btn-primary" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save creator form configuration'}</button>
