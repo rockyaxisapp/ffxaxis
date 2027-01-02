@@ -64,15 +64,22 @@ const FIELD_TYPES = [
   'date', 'time', 'datetime', 'image_upload', 'video_upload', 'image_url', 'video_url', 'toggle',
 ];
 const SELECTION_TYPES = ['select', 'single_choice', 'multi_choice'];
-type BuilderSection = 'fields' | 'options' | 'media' | 'rules';
+type BuilderSection = 'fields' | 'options' | 'settings';
 const BUILDER_SECTIONS: { id: BuilderSection; label: string; description: string }[] = [
-  { id: 'fields', label: 'Form fields', description: 'Choose what creators fill in and which fields are required.' },
-  { id: 'options', label: 'Game options', description: 'Manage match types, maps, game modes, and team sizes.' },
-  { id: 'media', label: 'Banner media', description: 'Choose image/video support and upload size limits.' },
-  { id: 'rules', label: 'Advanced rules', description: 'Show, hide, or require fields based on creator answers.' },
+  { id: 'fields', label: 'Form fields', description: 'Choose what creators see and what they must fill in.' },
+  { id: 'options', label: 'Match choices', description: 'Set available game types, maps, modes, and team sizes.' },
+  { id: 'settings', label: 'Media & advanced', description: 'Set banner uploads and optional conditional rules.' },
+];
+const STANDARD_FIELD_GROUPS = [
+  { title: 'Match basics', keys: ['title', 'description', 'coverImageUrl'] },
+  { title: 'Game setup', keys: ['competitionType', 'gameMode', 'map', 'teamMode', 'registrationType'] },
+  { title: 'Players and schedule', keys: ['maxPlayers', 'maxTeams', 'matchDate', 'startTime', 'registrationClosesAt'] },
+  { title: 'Rules and messages', keys: ['rulesText', 'announcement'] },
 ];
 
-const labelFor = (s: string) => s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const labelFor = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const optionValueForLabel = (label: string, fallback: string) =>
+  label.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || fallback;
 const isLeafCondition = (condition: ConditionExpr | LeafCondition): condition is LeafCondition => 'field' in condition;
 
 function firstLeafCondition(expr: ConditionExpr): LeafCondition | null {
@@ -162,7 +169,7 @@ export function CreatorMatchFormBuilderPanel() {
   if (!config) {
     return (
       <>
-        <PageHeader title="Creator Match Form Builder" subtitle="Dynamic fields and game configuration" />
+        <PageHeader title="Build the creator form" subtitle="Configure the form creators will fill in." />
         {error ? <Notice kind="error">{error}</Notice> : null}
         <p className="mt-4 text-slate-400">{error ? '' : 'Loading…'}</p>
       </>
@@ -170,6 +177,32 @@ export function CreatorMatchFormBuilderPanel() {
   }
 
   const fields = config.formFields ?? [];
+  const standardFieldKeys = new Set(STANDARD_FIELD_GROUPS.flatMap((group) => group.keys));
+  const otherStandardFields = Object.entries(config.fields).filter(([key]) => !standardFieldKeys.has(key));
+  const renderStandardField = ([key, field]: [string, Config['fields'][string]]) => (
+    <div key={key} className="rounded-lg border border-border p-3">
+      <div className="grid items-center gap-3 sm:grid-cols-[minmax(120px,0.7fr)_minmax(180px,1.3fr)_auto_auto]">
+        <span className="text-sm font-semibold">{labelFor(key)}</span>
+        <input
+          className="input"
+          aria-label={`${key} label`}
+          placeholder="Label shown to creators"
+          value={field.label ?? ''}
+          onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, label: e.target.value } } })}
+        />
+        <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={field.enabled} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, enabled: e.target.checked } } })} />Show</label>
+        <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={field.required} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, required: e.target.checked } } })} />Required</label>
+      </div>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-xs text-slate-400">Optional help text and defaults</summary>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          <input className="input" aria-label={`${key} description`} placeholder="Help text" value={field.description ?? ''} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, description: e.target.value } } })} />
+          <input className="input" aria-label={`${key} placeholder`} placeholder="Placeholder text" value={field.placeholder ?? ''} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, placeholder: e.target.value } } })} />
+          <input className="input" aria-label={`${key} default value`} placeholder="Default value (optional)" value={field.defaultValue != null ? String(field.defaultValue) : ''} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, defaultValue: e.target.value } } })} />
+        </div>
+      </details>
+    </div>
+  );
   const setFields = (next: FieldDef[]) => setConfig({ ...config, formFields: next });
 
   const addField = () => {
@@ -189,11 +222,32 @@ export function CreatorMatchFormBuilderPanel() {
     [sorted[i], sorted[j]] = [sorted[j]!, sorted[i]!];
     setFields(sorted.map((f, idx) => ({ ...f, order: idx })));
   };
-  const addOption = (id: string) => updateField(id, { options: [...(fields.find((f) => f.id === id)?.options ?? []), { value: '', label: '', order: 0 }] });
-  const updateOption = (id: string, oi: number, patch: Partial<FieldOption>) =>
-    updateField(id, { options: (fields.find((f) => f.id === id)?.options ?? []).map((o, i) => (i === oi ? { ...o, ...patch } : o)) });
-  const removeOption = (id: string, oi: number) =>
-    updateField(id, { options: (fields.find((f) => f.id === id)?.options ?? []).filter((_, i) => i !== oi) });
+  const addOption = (id: string) => {
+    const options = fields.find((field) => field.id === id)?.options ?? [];
+    updateField(id, { options: [...options, { value: '', label: '', order: options.length }] });
+  };
+  const updateOption = (id: string, oi: number, patch: Partial<FieldOption>) => {
+    const options = (fields.find((field) => field.id === id)?.options ?? []).slice().sort((a, b) => a.order - b.order);
+    updateField(id, {
+      options: options.map((option, index) => {
+        if (index !== oi) return option;
+        const next = { ...option, ...patch };
+        if ('label' in patch && !option.value) next.value = optionValueForLabel(String(patch.label ?? ''), `choice_${oi + 1}`);
+        return next;
+      }),
+    });
+  };
+  const moveOption = (id: string, index: number, direction: -1 | 1) => {
+    const options = (fields.find((field) => field.id === id)?.options ?? []).slice().sort((a, b) => a.order - b.order);
+    const target = index + direction;
+    if (target < 0 || target >= options.length) return;
+    [options[index], options[target]] = [options[target]!, options[index]!];
+    updateField(id, { options: options.map((option, order) => ({ ...option, order })) });
+  };
+  const removeOption = (id: string, oi: number) => {
+    const options = (fields.find((field) => field.id === id)?.options ?? []).slice().sort((a, b) => a.order - b.order);
+    updateField(id, { options: options.filter((_, index) => index !== oi).map((option, order) => ({ ...option, order })) });
+  };
   const ruleFields = [...Object.keys(config.fields), ...(config.sharedFieldKeys ?? []), ...fields.map((field) => field.key)];
   const rules = config.conditionalRules ?? [];
   const setRules = (next: ConditionalRule[]) => setConfig({ ...config, conditionalRules: next });
@@ -218,29 +272,47 @@ export function CreatorMatchFormBuilderPanel() {
   };
 
   const optionList = (key: 'matchTypes' | 'maps' | 'gameModes' | 'teamModes', title: string) => {
-    const list = config[key] ?? [];
+    const list = (config[key] ?? []).slice().sort((a, b) => a.order - b.order);
     const setList = (next: OptionItem[]) => setConfig({ ...config, [key]: next });
+    const updateOptionItem = (index: number, patch: Partial<OptionItem>) =>
+      setList(list.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+    const moveOption = (index: number, direction: -1 | 1) => {
+      const next = list.slice().sort((a, b) => a.order - b.order);
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return;
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      setList(next.map((item, order) => ({ ...item, order })));
+    };
     return (
-      <div className="card mt-4 space-y-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">{title}</h2>
-          <button className="btn-secondary btn-sm" onClick={() => setList([...list, { id: `opt_${Date.now().toString(36)}`, label: 'New option', enabled: true, order: list.length }])}>+ Add option</button>
+      <div className="card space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold">{title}</h2>
+            <p className="text-xs text-slate-400">Only enabled choices appear in the creator form.</p>
+          </div>
+          <button className="btn-secondary btn-sm" onClick={() => setList([...list, { id: `opt_${Date.now().toString(36)}`, label: 'New option', enabled: true, order: list.length }])}>+ Add choice</button>
         </div>
         {list.map((o, i) => (
-          <div key={o.id} className="flex flex-wrap items-center gap-2">
-            <input className="input" placeholder="id" value={o.id} onChange={(e) => setList(list.map((x, idx) => (idx === i ? { ...x, id: e.target.value } : x)))} />
-            <input className="input" placeholder="label" value={o.label} onChange={(e) => setList(list.map((x, idx) => (idx === i ? { ...x, label: e.target.value } : x)))} />
-            <input type="number" className="input" style={{ width: 70 }} value={o.order} onChange={(e) => setList(list.map((x, idx) => (idx === i ? { ...x, order: Number(e.target.value) || 0 } : x)))} />
-            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={o.enabled} onChange={(e) => setList(list.map((x, idx) => (idx === i ? { ...x, enabled: e.target.checked } : x)))} />enabled</label>
+          <div key={o.id} className="rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center gap-2">
+            <input className="input flex-1" aria-label={`${title} choice label`} placeholder="Name creators will see" value={o.label} onChange={(e) => updateOptionItem(i, { label: e.target.value })} />
+            <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={o.enabled} onChange={(e) => updateOptionItem(i, { enabled: e.target.checked })} />Show to creators</label>
             {key === 'teamModes' ? (
               <>
-                <select className="input" value={o.registrationType ?? 'team'} onChange={(e) => setList(list.map((x, idx) => (idx === i ? { ...x, registrationType: e.target.value as 'individual' | 'team' } : x)))}>
+                <select className="input" aria-label="Participation type" value={o.registrationType ?? 'team'} onChange={(e) => updateOptionItem(i, { registrationType: e.target.value as 'individual' | 'team' })}>
                   <option value="individual">Individual</option><option value="team">Team</option>
                 </select>
-                <input type="number" min={1} max={20} className="input" style={{ width: 75 }} aria-label="Players per team" placeholder="Players" value={o.players ?? ''} onChange={(e) => setList(list.map((x, idx) => (idx === i ? { ...x, players: e.target.value ? Number(e.target.value) : undefined } : x)))} />
+                <input type="number" min={1} max={20} className="input w-28" aria-label="Players per team" placeholder="Players/team" value={o.players ?? ''} onChange={(e) => updateOptionItem(i, { players: e.target.value ? Number(e.target.value) : undefined })} />
               </>
             ) : null}
-            <button className="btn-secondary btn-sm" onClick={() => setList(list.filter((_, idx) => idx !== i))}>✕</button>
+            <button className="btn-secondary btn-sm" aria-label="Move choice up" title="Move up" onClick={() => moveOption(i, -1)}>↑</button>
+            <button className="btn-secondary btn-sm" aria-label="Move choice down" title="Move down" onClick={() => moveOption(i, 1)}>↓</button>
+            <button className="btn-secondary btn-sm" onClick={() => setList(list.filter((_, idx) => idx !== i))}>Remove</button>
+            </div>
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-slate-400">Advanced: internal value</summary>
+              <input className="input mt-2 max-w-sm" aria-label={`${title} internal value`} placeholder="Internal value (leave unchanged unless needed)" value={o.id} onChange={(e) => updateOptionItem(i, { id: e.target.value })} />
+            </details>
           </div>
         ))}
         {list.length === 0 ? <p className="text-xs text-slate-400">No options.</p> : null}
@@ -268,7 +340,9 @@ export function CreatorMatchFormBuilderPanel() {
         ))}
       </div>
 
-      {section === 'media' ? <div className="card mt-4 space-y-3">
+      {section === 'settings' ? (
+      <>
+      <div className="card mt-4 space-y-3">
         <h2 className="text-lg font-bold">Banner media settings</h2>
         <p className="text-xs text-slate-400">Control which banner media creators may use and the maximum upload size.</p>
         <div>
@@ -292,110 +366,96 @@ export function CreatorMatchFormBuilderPanel() {
           Maximum upload size (MB)
           <input type="number" min={1} max={25} className="input" style={{ width: 90 }} value={config.maxMediaSizeMb ?? 25} onChange={(e) => setConfig({ ...config, maxMediaSizeMb: Number(e.target.value) || 1 })} />
         </label>
-      </div> : null}
-
-      {section === 'fields' ? (
-      <>
-      <div className="card mt-4 space-y-2">
-        <h2 className="text-lg font-bold">Built-in creation fields</h2>
-        {Object.entries(config.fields).map(([key, field]) => (
-          <div key={key} className="flex flex-wrap items-center gap-3 border-b border-white/10 py-2">
-            <span className="w-40 text-sm font-semibold">{labelFor(key)}</span>
-            <input
-              className="input"
-              aria-label={`${key} label`}
-              placeholder="Creator-facing label"
-              value={field.label ?? ''}
-              onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, label: e.target.value } } })}
-            />
-            <input
-              className="input"
-              aria-label={`${key} description`}
-              placeholder="Description"
-              value={field.description ?? ''}
-              onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, description: e.target.value } } })}
-            />
-            <input
-              className="input"
-              aria-label={`${key} placeholder`}
-              placeholder="Placeholder"
-              value={field.placeholder ?? ''}
-              onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, placeholder: e.target.value } } })}
-            />
-            <input
-              className="input"
-              aria-label={`${key} default value`}
-              placeholder="Default value"
-              value={field.defaultValue != null ? String(field.defaultValue) : ''}
-              onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, defaultValue: e.target.value } } })}
-            />
-            <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={field.enabled} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, enabled: e.target.checked } } })} />visible</label>
-            <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={field.required} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, required: e.target.checked } } })} />required</label>
-          </div>
-        ))}
       </div>
+      <details className="card mt-4">
+        <summary className="cursor-pointer font-bold">Advanced: conditional form rules ({rules.length})</summary>
+        <p className="mt-2 text-xs text-slate-400">Use this only when one answer should change which other fields appear or become required.</p>
+        <div className="mt-3 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold">Conditional rules</h2>
+            <button className="btn-secondary btn-sm" onClick={addRule}>+ Add rule</button>
+          </div>
+          {rules.map((rule, index) => {
+            const condition = firstLeafCondition(rule.when);
+            const action = rule.actions[0];
+            return (
+              <div key={rule.id ?? index} className="space-y-2 rounded border border-white/10 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input className="input" placeholder="Rule name" value={rule.name ?? ''} onChange={(e) => updateRule(index, { name: e.target.value })} />
+                  <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={rule.enabled !== false} onChange={(e) => updateRule(index, { enabled: e.target.checked })} />enabled</label>
+                  <button className="btn-secondary btn-sm" onClick={() => setRules(rules.filter((_, i) => i !== index))}>Remove</button>
+                </div>
+                {condition && action ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select className="input" value={condition.field} onChange={(e) => updateRule(index, { when: replaceFirstLeafCondition(rule.when, { field: e.target.value }) })}>
+                      {ruleFields.map((field) => <option key={field} value={field}>{field}</option>)}
+                    </select>
+                    <select className="input" value={condition.operator} onChange={(e) => updateRule(index, { when: replaceFirstLeafCondition(rule.when, { operator: e.target.value as ConditionOperator }) })}>
+                      {['equals', 'not_equals', 'contains', 'not_contains', 'is_empty', 'is_not_empty', 'includes_any', 'includes_all'].map((operator) => <option key={operator} value={operator}>{labelFor(operator)}</option>)}
+                    </select>
+                    {condition.operator !== 'is_empty' && condition.operator !== 'is_not_empty' ? (
+                      <input
+                        className="input"
+                        placeholder={condition.operator === 'includes_any' || condition.operator === 'includes_all' ? 'Match values (comma separated)' : 'Match value'}
+                        value={condition.value == null ? '' : Array.isArray(condition.value) ? condition.value.join(', ') : String(condition.value)}
+                        onChange={(e) => {
+                          const value = condition.operator === 'includes_any' || condition.operator === 'includes_all'
+                            ? e.target.value.split(',').map((item) => item.trim()).filter(Boolean)
+                            : e.target.value;
+                          updateRule(index, { when: replaceFirstLeafCondition(rule.when, { value }) });
+                        }}
+                      />
+                    ) : null}
+                    <span className="text-xs text-slate-400">then</span>
+                    <select className="input" value={action.type} onChange={(e) => updateFirstAction(index, { type: e.target.value as typeof action.type })}>
+                      {['show', 'hide', 'require', 'optional', 'enable', 'disable'].map((type) => <option key={type} value={type}>{labelFor(type)}</option>)}
+                    </select>
+                    <select className="input" value={action.targets[0] ?? ''} onChange={(e) => updateFirstAction(index, { targets: [e.target.value] })}>
+                      {ruleFields.map((field) => <option key={field} value={field}>{field}</option>)}
+                    </select>
+                  </div>
+                ) : <p className="text-xs text-amber-300">This rule has no editable condition or action.</p>}
+              </div>
+            );
+          })}
+          {rules.length === 0 ? <p className="text-xs text-slate-400">No conditional rules. Most forms do not need them.</p> : null}
+        </div>
+      </details>
       </>
       ) : null}
 
-      {section === 'rules' ? (
+      {section === 'fields' ? (
+      <>
       <div className="card mt-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">Conditional rules</h2>
-          <button className="btn-secondary btn-sm" onClick={addRule}>+ Add rule</button>
+        <div>
+          <h2 className="text-lg font-bold">Standard fields</h2>
+          <p className="text-xs text-slate-400">Start with Match basics. Turn fields on or off, mark required fields, and choose the label creators see.</p>
         </div>
-        <p className="text-xs text-slate-400">Apply show, hide, required, optional, enable, or disable actions when a field value matches.</p>
-        {rules.map((rule, index) => {
-          const condition = firstLeafCondition(rule.when);
-          const action = rule.actions[0];
+        {STANDARD_FIELD_GROUPS.map((group, index) => {
+          const groupFields = group.keys.flatMap((key) => config.fields[key] ? [[key, config.fields[key]] as [string, Config['fields'][string]]] : []);
+          if (!groupFields.length) return null;
           return (
-            <div key={rule.id ?? index} className="space-y-2 rounded border border-white/10 p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <input className="input" placeholder="Rule name" value={rule.name ?? ''} onChange={(e) => updateRule(index, { name: e.target.value })} />
-                <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={rule.enabled !== false} onChange={(e) => updateRule(index, { enabled: e.target.checked })} />enabled</label>
-                <button className="btn-secondary btn-sm" onClick={() => setRules(rules.filter((_, i) => i !== index))}>Remove</button>
-              </div>
-              {condition && action ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <select className="input" value={condition.field} onChange={(e) => updateRule(index, { when: replaceFirstLeafCondition(rule.when, { field: e.target.value }) })}>
-                    {ruleFields.map((field) => <option key={field} value={field}>{field}</option>)}
-                  </select>
-                  <select className="input" value={condition.operator} onChange={(e) => updateRule(index, { when: replaceFirstLeafCondition(rule.when, { operator: e.target.value as ConditionOperator }) })}>
-                    {['equals', 'not_equals', 'contains', 'not_contains', 'is_empty', 'is_not_empty', 'includes_any', 'includes_all'].map((operator) => <option key={operator} value={operator}>{labelFor(operator)}</option>)}
-                  </select>
-                  {condition.operator !== 'is_empty' && condition.operator !== 'is_not_empty' ? (
-                    <input
-                      className="input"
-                      placeholder={condition.operator === 'includes_any' || condition.operator === 'includes_all' ? 'Match values (comma separated)' : 'Match value'}
-                      value={condition.value == null ? '' : Array.isArray(condition.value) ? condition.value.join(', ') : String(condition.value)}
-                      onChange={(e) => {
-                        const value = condition.operator === 'includes_any' || condition.operator === 'includes_all'
-                          ? e.target.value.split(',').map((item) => item.trim()).filter(Boolean)
-                          : e.target.value;
-                        updateRule(index, { when: replaceFirstLeafCondition(rule.when, { value }) });
-                      }}
-                    />
-                  ) : null}
-                  <span className="text-xs text-slate-400">then</span>
-                  <select className="input" value={action.type} onChange={(e) => updateFirstAction(index, { type: e.target.value as typeof action.type })}>
-                    {['show', 'hide', 'require', 'optional', 'enable', 'disable'].map((type) => <option key={type} value={type}>{labelFor(type)}</option>)}
-                  </select>
-                  <select className="input" value={action.targets[0] ?? ''} onChange={(e) => updateFirstAction(index, { targets: [e.target.value] })}>
-                    {ruleFields.map((field) => <option key={field} value={field}>{field}</option>)}
-                  </select>
-                </div>
-              ) : <p className="text-xs text-amber-300">This rule has no editable condition or action.</p>}
-            </div>
+            <details key={group.title} open={index === 0} className="rounded-lg border border-border p-3">
+              <summary className="cursor-pointer font-semibold">{group.title} ({groupFields.length})</summary>
+              <div className="mt-3 space-y-2">{groupFields.map(renderStandardField)}</div>
+            </details>
           );
         })}
-        {rules.length === 0 ? <p className="text-xs text-slate-400">No conditional rules.</p> : null}
+        {otherStandardFields.length ? (
+          <details className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer font-semibold">Other standard fields ({otherStandardFields.length})</summary>
+            <div className="mt-3 space-y-2">{otherStandardFields.map(renderStandardField)}</div>
+          </details>
+        ) : null}
       </div>
-      ) : null}
 
-      {section === 'fields' ? (
-      <div className="card mt-4 space-y-2">
+      <div className="card mt-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">Dynamic fields ({fields.length})</h2>
-          <button className="btn-primary btn-sm" onClick={addField}>+ Add field</button>
+          <div>
+            <h2 className="text-lg font-bold">Extra custom fields ({fields.length})</h2>
+            <p className="text-xs text-slate-400">Most forms only need standard fields. Add a custom field only when you need something extra.</p>
+          </div>
+          <button className="btn-primary btn-sm" onClick={addField}>+ Add custom field</button>
         </div>
         {(config.sharedFormFields ?? []).length > 0 ? (
           <p className="text-xs text-slate-400">
@@ -403,24 +463,28 @@ export function CreatorMatchFormBuilderPanel() {
           </p>
         ) : null}
         {fields.slice().sort((a, b) => a.order - b.order).map((f) => (
-          <div key={f.id} className="rounded border border-white/10 p-3 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <input className="input" placeholder="key" value={f.key} onChange={(e) => updateField(f.id, { key: e.target.value })} style={{ width: 140 }} />
-              <input className="input" placeholder="Label" value={f.label} onChange={(e) => updateField(f.id, { label: e.target.value })} />
-              <select className="input" value={f.type} onChange={(e) => updateField(f.id, { type: e.target.value })} style={{ width: 160 }}>
+          <div key={f.id} className="rounded-lg border border-border p-3">
+            <div className="grid items-center gap-2 sm:grid-cols-[minmax(150px,1fr)_minmax(150px,0.8fr)_auto_auto_auto]">
+              <input className="input" aria-label="Custom field label" placeholder="What should creators enter?" value={f.label} onChange={(e) => updateField(f.id, { label: e.target.value })} />
+              <select className="input" aria-label="Custom field type" value={f.type} onChange={(e) => updateField(f.id, { type: e.target.value })}>
                 {FIELD_TYPES.map((t) => <option key={t} value={t}>{labelFor(t)}</option>)}
               </select>
-              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={f.required} onChange={(e) => updateField(f.id, { required: e.target.checked })} />required</label>
-              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={f.enabled} onChange={(e) => updateField(f.id, { enabled: e.target.checked })} />enabled</label>
-              <input type="number" className="input" style={{ width: 60 }} value={f.order} onChange={(e) => updateField(f.id, { order: Number(e.target.value) || 0 })} />
-              <button className="btn-secondary btn-sm" onClick={() => moveField(f.id, -1)}>↑</button>
-              <button className="btn-secondary btn-sm" onClick={() => moveField(f.id, 1)}>↓</button>
-              <button className="btn-secondary btn-sm" onClick={() => removeField(f.id)}>✕</button>
+              <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={f.enabled} onChange={(e) => updateField(f.id, { enabled: e.target.checked })} />Show</label>
+              <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={f.required} onChange={(e) => updateField(f.id, { required: e.target.checked })} />Required</label>
+              <div className="flex items-center gap-1">
+                <button className="btn-secondary btn-sm" aria-label="Move field up" title="Move up" onClick={() => moveField(f.id, -1)}>↑</button>
+                <button className="btn-secondary btn-sm" aria-label="Move field down" title="Move down" onClick={() => moveField(f.id, 1)}>↓</button>
+                <button className="btn-secondary btn-sm" onClick={() => removeField(f.id)}>Remove</button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-slate-400">Optional details, validation, and choices</summary>
+              <div className="mt-2 space-y-2">
+              <input className="input" aria-label="Internal field key" placeholder="Internal key (leave unchanged unless needed)" value={f.key} onChange={(e) => updateField(f.id, { key: e.target.value })} />
+              <div className="flex flex-wrap gap-2">
               <input className="input" placeholder="Group / section (optional)" value={f.group ?? ''} onChange={(e) => updateField(f.id, { group: e.target.value || undefined })} />
-              <input className="input" placeholder="Description" value={f.description} onChange={(e) => updateField(f.id, { description: e.target.value })} />
-              <input className="input" placeholder="Placeholder" value={f.placeholder} onChange={(e) => updateField(f.id, { placeholder: e.target.value })} />
+              <input className="input" placeholder="Help text" value={f.description} onChange={(e) => updateField(f.id, { description: e.target.value })} />
+              <input className="input" placeholder="Placeholder text" value={f.placeholder} onChange={(e) => updateField(f.id, { placeholder: e.target.value })} />
               {f.type === 'toggle' ? (
                 <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={f.defaultValue === true} onChange={(e) => updateField(f.id, { defaultValue: e.target.checked })} />default on</label>
               ) : f.type === 'number' ? (
@@ -452,22 +516,26 @@ export function CreatorMatchFormBuilderPanel() {
               ) : null}
             </div>
             {SELECTION_TYPES.includes(f.type) ? (
-              <div className="space-y-1 rounded bg-white/5 p-2">
-                <div className="flex items-center justify-between"><span className="text-xs font-semibold">Options</span><button className="btn-secondary btn-sm" onClick={() => addOption(f.id)}>+ option</button></div>
-                {(f.options ?? []).map((o, oi) => (
+              <div className="mt-2 rounded bg-white/5 p-2">
+                <div className="flex items-center justify-between"><span className="text-xs font-semibold">Choices shown to creators</span><button className="btn-secondary btn-sm" onClick={() => addOption(f.id)}>+ Add choice</button></div>
+                {(f.options ?? []).slice().sort((a, b) => a.order - b.order).map((o, oi) => (
                   <div key={oi} className="flex flex-wrap items-center gap-2">
-                    <input className="input" placeholder="value" value={o.value} onChange={(e) => updateOption(f.id, oi, { value: e.target.value })} style={{ width: 130 }} />
-                    <input className="input" placeholder="label" value={o.label} onChange={(e) => updateOption(f.id, oi, { label: e.target.value })} />
-                    <input type="number" className="input" style={{ width: 60 }} value={o.order} onChange={(e) => updateOption(f.id, oi, { order: Number(e.target.value) || 0 })} />
-                    <button className="btn-secondary btn-sm" onClick={() => removeOption(f.id, oi)}>✕</button>
+                    <input className="input" aria-label="Choice label" placeholder="Choice shown to creators" value={o.label} onChange={(e) => updateOption(f.id, oi, { label: e.target.value })} />
+                    <input className="input max-w-48" aria-label="Choice value" placeholder="Stored value" value={o.value} onChange={(e) => updateOption(f.id, oi, { value: e.target.value })} />
+                    <button className="btn-secondary btn-sm" aria-label="Move choice up" title="Move up" onClick={() => moveOption(f.id, oi, -1)}>↑</button>
+                    <button className="btn-secondary btn-sm" aria-label="Move choice down" title="Move down" onClick={() => moveOption(f.id, oi, 1)}>↓</button>
+                    <button className="btn-secondary btn-sm" onClick={() => removeOption(f.id, oi)}>Remove</button>
                   </div>
                 ))}
               </div>
             ) : null}
+              </div>
+            </details>
           </div>
         ))}
         {fields.length === 0 ? <p className="text-xs text-slate-400">No dynamic fields yet — creators only see the built-in fields.</p> : null}
       </div>
+      </>
       ) : null}
 
       {section === 'options' ? (
@@ -480,7 +548,8 @@ export function CreatorMatchFormBuilderPanel() {
       ) : null}
 
       <div className="mt-4">
-        <button className="btn-primary" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save creator form configuration'}</button>
+        <p className="mb-2 text-xs text-slate-400">Saved changes update the form for new creator matches. Existing matches keep their saved information.</p>
+        <button className="btn-primary" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save form settings'}</button>
       </div>
     </>
   );
