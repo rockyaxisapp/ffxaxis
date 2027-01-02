@@ -100,6 +100,7 @@ export const DEFAULT_MATCH_TYPES: CreatorOption[] = [
   { id: 'cs', label: 'Clash Squad (CS)', enabled: true, order: 1 },
   { id: 'lone_wolf', label: 'Lone Wolf', enabled: true, order: 2 },
   { id: 'craftland', label: 'Craftland', enabled: true, order: 3 },
+  { id: 'custom', label: 'Custom', enabled: true, order: 4 },
 ];
 export const DEFAULT_MAPS: CreatorOption[] = [
   { id: 'bermuda', label: 'Bermuda', enabled: true, order: 0 },
@@ -108,12 +109,7 @@ export const DEFAULT_MAPS: CreatorOption[] = [
   { id: 'nexterra', label: 'Nexterra', enabled: true, order: 3 },
   { id: 'solara', label: 'Solara', enabled: true, order: 4 },
 ];
-export const DEFAULT_GAME_MODES: CreatorOption[] = [
-  { id: 'battle_royale', label: 'Battle Royale', enabled: true, order: 0 },
-  { id: 'clash_squad', label: 'Clash Squad', enabled: true, order: 1 },
-  { id: 'lone_wolf', label: 'Lone Wolf', enabled: true, order: 2 },
-  { id: 'craftland', label: 'Craftland', enabled: true, order: 3 },
-];
+export const DEFAULT_GAME_MODES: CreatorOption[] = DEFAULT_MATCH_TYPES;
 export const DEFAULT_TEAM_MODES: CreatorOption[] = [
   { id: 'solo', label: 'Solo', enabled: true, order: 0, registrationType: 'individual', players: 1 },
   { id: 'duo', label: 'Duo', enabled: true, order: 1, registrationType: 'team', players: 2 },
@@ -124,8 +120,8 @@ export const DEFAULT_CREATOR_FIELDS: Record<string, CreatorFieldConfig> = {
   title: { enabled: true, required: true, label: 'Match title' },
   description: { enabled: true, required: true, label: 'Description' },
   coverImageUrl: { enabled: true, required: false, label: 'Banner / cover image' },
-  competitionType: { enabled: true, required: true, label: 'Match type' },
-  matchType: { enabled: true, required: false, label: 'Game type' },
+  competitionType: { enabled: true, required: true, label: 'Match category' },
+  matchType: { enabled: true, required: true, label: 'Game mode' },
   gameMode: { enabled: true, required: false, label: 'Match format' },
   map: { enabled: true, required: false, label: 'Map' },
   teamMode: { enabled: true, required: false, label: 'Team mode' },
@@ -164,6 +160,7 @@ export function validateCreatorInput(
   for (const key of Object.keys(config.fields)) {
     const f = config.fields[key];
     if (!f) continue;
+    if (key === 'matchType' || key === 'gameMode') continue;
     const value = key === 'coverImageUrl' && (input.bannerMediaType === 'video' || input.videoUrl !== undefined) ? input.videoUrl : input[key];
     const empty = !nonEmpty(value) || (typeof value === 'string' && value.trim() === '');
     const state = states[key];
@@ -184,19 +181,42 @@ export function validateCreatorInput(
     const allowed = (options ?? fallback).filter((option) => option.enabled !== false).map((option) => option.id);
     return allowed.includes(String(value)) ? null : { code: 'invalid_option', message: `Invalid ${key} selection.` };
   };
-  const matchTypeError = validateChoice('match type', input.matchType, config.matchTypes, DEFAULT_MATCH_TYPES);
+  const modeOptions = config.matchTypes ?? config.gameModes ?? DEFAULT_MATCH_TYPES;
+  const selectedMode = input.matchType ?? input.gameMode;
+  const modeFieldStates = [states.matchType, states.gameMode];
+  const modeEnabled = modeFieldStates.some((state) => state?.visible !== false && state?.enabled !== false);
+  const modeRequired = modeFieldStates.some(
+    (state) => state?.visible !== false && state?.enabled !== false && state?.required === true,
+  );
+  const modeProvided = input.matchType !== undefined || input.gameMode !== undefined;
+  const customMode = typeof input.customGameMode === 'string' ? input.customGameMode.trim() : '';
+  if (!modeEnabled && (nonEmpty(input.matchType) || nonEmpty(input.gameMode) || nonEmpty(input.customGameMode))) {
+    return { code: 'field_disabled', message: 'The game mode field is not available for creator matches.' };
+  }
+  if (modeEnabled && modeRequired && (!partial || modeProvided) && !nonEmpty(selectedMode)) {
+    return { code: 'field_required', message: '"Game mode" is required.' };
+  }
+  if (modeProvided && selectedMode === 'custom' && !customMode) {
+    return { code: 'field_required', message: '"Custom game mode" is required.' };
+  }
+  if (input.customGameMode !== undefined && !customMode) {
+    return { code: 'field_required', message: '"Custom game mode" cannot be empty.' };
+  }
+  if ((!partial || modeProvided) && selectedMode !== 'custom' && customMode) {
+    return { code: 'invalid_option', message: 'Custom game mode text is only allowed when Custom is selected.' };
+  }
+  const matchTypeError = validateChoice('game mode', selectedMode, modeOptions, DEFAULT_MATCH_TYPES);
   if (matchTypeError) return matchTypeError;
   const mapError = validateChoice('map', input.map, config.maps, DEFAULT_MAPS);
   if (mapError) return mapError;
-  const gameModeError = validateChoice('game mode', input.gameMode, config.gameModes, DEFAULT_GAME_MODES);
-  if (gameModeError) return gameModeError;
   const teamModeError = validateChoice('team mode', input.teamMode, config.teamModes, DEFAULT_TEAM_MODES);
   if (teamModeError) return teamModeError;
+  const enabledModes = modeOptions.filter((option) => option.enabled !== false).map((option) => option.id);
   const builtInOptions: Record<string, string[]> = {
     competitionType: config.allowedTypes,
-    matchType: (config.matchTypes ?? DEFAULT_MATCH_TYPES).filter((option) => option.enabled !== false).map((option) => option.id),
+    matchType: enabledModes,
     map: (config.maps ?? DEFAULT_MAPS).filter((option) => option.enabled !== false).map((option) => option.id),
-    gameMode: (config.gameModes ?? DEFAULT_GAME_MODES).filter((option) => option.enabled !== false).map((option) => option.id),
+    gameMode: enabledModes,
     teamMode: (config.teamModes ?? DEFAULT_TEAM_MODES).filter((option) => option.enabled !== false).map((option) => option.id),
   };
   const dependenciesByTarget = new Map<string, FieldDependency[]>();
@@ -458,6 +478,11 @@ export async function getCreatorMatchConfig(): Promise<CreatorMatchConfig> {
       if (!Array.isArray(list)) return fallback;
       return (list as CreatorOption[]).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     };
+    const rawModeOptions = Array.isArray(d.matchTypes) ? d.matchTypes : Array.isArray(d.gameModes) ? d.gameModes : undefined;
+    const configuredModeOptions = sortOpts(rawModeOptions, DEFAULT_MATCH_TYPES);
+    const modeOptions = configuredModeOptions.some((option) => option.id === 'custom')
+      ? configuredModeOptions
+      : [...configuredModeOptions, { id: 'custom', label: 'Custom', enabled: true, order: configuredModeOptions.length }];
     return {
       enabled: d.enabled !== false,
       allowedTypes: Array.isArray(d.allowedTypes) ? d.allowedTypes : ['fun', 'giveaway'],
@@ -465,9 +490,9 @@ export async function getCreatorMatchConfig(): Promise<CreatorMatchConfig> {
       formFields: legacyFields,
       sharedFormFields,
       sharedFieldKeys: sharedFormFields.map((field) => field.key),
-      matchTypes: sortOpts(d.matchTypes, DEFAULT_MATCH_TYPES),
+      matchTypes: modeOptions,
       maps: sortOpts(d.maps, DEFAULT_MAPS),
-      gameModes: sortOpts(d.gameModes, DEFAULT_GAME_MODES),
+      gameModes: modeOptions,
       teamModes: sortOpts(d.teamModes, DEFAULT_TEAM_MODES),
       allowedBannerMediaTypes: Array.isArray(d.allowedBannerMediaTypes) ? d.allowedBannerMediaTypes : ['image', 'video'],
       maxMediaSizeMb: typeof d.maxMediaSizeMb === 'number' ? d.maxMediaSizeMb : 25,
@@ -611,7 +636,15 @@ export async function createCreatorMatch(
     featuredOrder: 0,
     announcements: input.announcement ? [{ id: 'creator', title: 'Announcement', body: String(input.announcement), pinned: true }] : [],
     registrationEnabled: true,
-    config: { team: { players: teamPlayers }, gameMode: String(input.gameMode ?? ''), matchType: String(input.matchType ?? ''), map: String(input.map ?? ''), teamMode, bannerMediaType },
+    config: {
+      team: { players: teamPlayers },
+      gameMode: String(input.matchType ?? input.gameMode ?? ''),
+      matchType: String(input.matchType ?? input.gameMode ?? ''),
+      customGameMode: String(input.customGameMode ?? ''),
+      map: String(input.map ?? ''),
+      teamMode,
+      bannerMediaType,
+    },
     // Executor validates customValues against the ADMIN field definitions; the
     // creator's admin-defined dynamic values are written separately after creation.
     customValues: {},
@@ -624,7 +657,7 @@ export async function createCreatorMatch(
       builtInFields: config.fields,
       matchTypes: config.matchTypes ?? DEFAULT_MATCH_TYPES,
       maps: config.maps ?? DEFAULT_MAPS,
-      gameModes: config.gameModes ?? DEFAULT_GAME_MODES,
+      gameModes: config.matchTypes ?? config.gameModes ?? DEFAULT_GAME_MODES,
       teamModes: config.teamModes ?? DEFAULT_TEAM_MODES,
       allowedTypes: config.allowedTypes,
     },
@@ -649,6 +682,12 @@ async function displayName(uid: string): Promise<string> {
 export async function updateCreatorMatch(creatorUid: string, matchId: string, input: Record<string, unknown>): Promise<MatchView> {
   const existingMatch = await assertCreatorOwnsMatch({ uid: creatorUid }, matchId);
   const config = await getCreatorMatchConfig();
+  if (input.customGameMode !== undefined && input.matchType === undefined && input.gameMode === undefined) {
+    const matchConfig = (existingMatch as unknown as { config?: Record<string, unknown> }).config ?? {};
+    if ((matchConfig.matchType ?? matchConfig.gameMode) !== 'custom') {
+      throw new ApiError(400, 'invalid_option', 'Custom game mode text is only allowed when Custom is selected.');
+    }
+  }
   const validationError = validateCreatorInput(config, input, true);
   if (validationError) throw new ApiError(400, validationError.code, validationError.message);
   if (input.matchDate !== undefined || input.startTime !== undefined) {
@@ -698,12 +737,14 @@ export async function updateCreatorMatch(creatorUid: string, matchId: string, in
     const currentValues = (existingMatch as unknown as { customValues?: Record<string, unknown> }).customValues ?? {};
     patch.customValues = { ...currentValues, ...sanitizeCustomValues(config, input.customValues, input) };
   }
-  if (input.matchType !== undefined || input.gameMode !== undefined || input.map !== undefined || input.bannerMediaType !== undefined || input.coverImageUrl !== undefined || input.videoUrl !== undefined) {
+  if (input.matchType !== undefined || input.gameMode !== undefined || input.customGameMode !== undefined || input.map !== undefined || input.bannerMediaType !== undefined || input.coverImageUrl !== undefined || input.videoUrl !== undefined) {
     const m = await getMatchView(matchId);
     patch.config = {
       ...((m as unknown as { config?: Record<string, unknown> }).config ?? {}),
-      ...(input.matchType !== undefined ? { matchType: input.matchType } : {}),
-      ...(input.gameMode !== undefined ? { gameMode: input.gameMode } : {}),
+      ...(input.matchType !== undefined || input.gameMode !== undefined
+        ? { matchType: input.matchType ?? input.gameMode, gameMode: input.matchType ?? input.gameMode }
+        : {}),
+      ...(input.customGameMode !== undefined ? { customGameMode: input.customGameMode } : {}),
       ...(input.map !== undefined ? { map: input.map } : {}),
       ...((input.bannerMediaType !== undefined || input.videoUrl !== undefined || input.coverImageUrl !== undefined)
         ? { bannerMediaType: input.bannerMediaType ?? (input.videoUrl !== undefined ? 'video' : 'image') }

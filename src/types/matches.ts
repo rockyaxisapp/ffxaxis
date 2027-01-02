@@ -38,6 +38,7 @@ export interface MatchConfig {
   /** Creator matches: banner media type + game type. */
   bannerMediaType?: 'image' | 'video' | string;
   matchType?: string;
+  customGameMode?: string;
   map?: string;
   teamMode?: string;
 }

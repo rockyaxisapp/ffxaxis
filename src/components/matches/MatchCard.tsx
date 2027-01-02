@@ -71,15 +71,19 @@ export function matchModeLabel(match: MatchSummary): string {
   const mode = match.config?.gameMode;
   if (!mode) return '';
   if (typeof mode === 'string') {
+    if (mode === 'custom' && match.config.customGameMode) return match.config.customGameMode;
     return match.creatorFormSnapshot?.gameModes?.find((option) => option.id === mode)?.label ?? MODE_LABELS[mode] ?? mode;
   }
   if (mode.value === 'custom' && mode.custom) return mode.custom;
+  if (mode.value === 'custom' && match.config.customGameMode) return match.config.customGameMode;
   return MODE_LABELS[mode.value] ?? mode.value;
 }
 
 export function matchGameTypeLabel(match: MatchSummary): string {
   const type = match.config?.matchType;
   if (!type) return '';
+  const mode = match.config?.gameMode;
+  if (type === (typeof mode === 'string' ? mode : mode?.value)) return '';
   return match.creatorFormSnapshot?.matchTypes?.find((option) => option.id === type)?.label ?? MODE_LABELS[type] ?? type;
 }
 

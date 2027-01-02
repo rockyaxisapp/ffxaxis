@@ -134,6 +134,7 @@ export default function CreatorMatchCreateScreen() {
   const [competitionType, setCompetitionType] = useState('');
   const [matchType, setMatchType] = useState('');
   const [gameMode, setGameMode] = useState('');
+  const [customGameMode, setCustomGameMode] = useState('');
   const [map, setMap] = useState('');
   const [teamMode, setTeamMode] = useState('squad');
   const [matchDate, setMatchDate] = useState('');
@@ -166,8 +167,13 @@ export default function CreatorMatchCreateScreen() {
         setBannerMediaType((cfg.allowedBannerMediaTypes ?? ['image', 'video'])[0] ?? 'image');
         setCoverImageUrl(defaultText('coverImageUrl'));
         setVideoUrl(defaultText('videoUrl'));
-        setMatchType(defaultText('matchType', (cfg.matchTypes ?? []).find((o) => o.enabled !== false)?.id ?? ''));
-        setGameMode(defaultText('gameMode', (cfg.gameModes ?? []).find((o) => o.enabled !== false)?.id ?? ''));
+        const defaultMode = defaultText(
+          'matchType',
+          defaultText('gameMode', (cfg.matchTypes ?? cfg.gameModes ?? []).find((o) => o.enabled !== false)?.id ?? ''),
+        );
+        setMatchType(defaultMode);
+        setGameMode(defaultMode);
+        setCustomGameMode('');
         setMap(defaultText('map', (cfg.maps ?? []).find((o) => o.enabled !== false)?.id ?? ''));
         setTeamMode(defaultText('teamMode', (cfg.teamModes ?? []).find((o) => o.enabled !== false)?.id ?? ''));
         setMatchDate(defaultText('matchDate'));
@@ -191,12 +197,12 @@ export default function CreatorMatchCreateScreen() {
   const participation = (config?.teamModes ?? []).find((m) => m.id === teamMode && m.enabled !== false);
   const registrationType = participation?.registrationType ?? (teamMode === 'solo' ? 'individual' : 'team');
   const values = useMemo(() => ({
-    title, description, competitionType, matchType, gameMode, map, teamMode, registrationType, matchDate, startTime,
+    title, description, competitionType, matchType, gameMode, customGameMode, map, teamMode, registrationType, matchDate, startTime,
     registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement,
     coverImageUrl: bannerMediaType === 'video' ? videoUrl : coverImageUrl,
     videoUrl,
     ...customValues,
-  }), [title, description, competitionType, matchType, gameMode, map, teamMode, registrationType, matchDate, startTime, registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement, bannerMediaType, videoUrl, coverImageUrl, customValues]);
+  }), [title, description, competitionType, matchType, gameMode, customGameMode, map, teamMode, registrationType, matchDate, startTime, registrationClosesAt, maxPlayers, maxTeams, rulesText, announcement, bannerMediaType, videoUrl, coverImageUrl, customValues]);
   const fieldStates = useMemo(() => resolveCreatorFieldStates(config, values), [config, values]);
   const enabled = useCallback((key: string) => fieldStates[key]?.visible !== false && fieldStates[key]?.enabled !== false, [fieldStates]);
   const label = (key: string, fallback: string) => config?.fields[key]?.label || fallback;
@@ -209,10 +215,16 @@ export default function CreatorMatchCreateScreen() {
     'competitionType',
     (config?.allowedTypes ?? ['fun']).map((id, order) => ({ id, label: id, enabled: true, order })),
   );
-  const matchTypeChoices = creatorChoices('matchType', config?.matchTypes ?? []);
+  const modeOptions = config?.matchTypes?.length ? config.matchTypes : config?.gameModes ?? [];
+  const matchTypeChoices = creatorChoices('matchType', modeOptions).filter((option) =>
+    creatorChoices('gameMode', modeOptions).some((gameModeOption) => gameModeOption.id === option.id),
+  );
   const mapChoices = creatorChoices('map', config?.maps ?? []);
-  const gameModeChoices = creatorChoices('gameMode', config?.gameModes ?? []);
   const teamModeChoices = creatorChoices('teamMode', config?.teamModes ?? []);
+  const modeFieldEnabled = enabled('matchType') || enabled('gameMode');
+  const modeFieldRequired = (enabled('matchType') && required('matchType')) || (enabled('gameMode') && required('gameMode'));
+  const modeLabel = config?.fields.matchType?.label || config?.fields.gameMode?.label || 'Game mode';
+  const modeDescription = config?.fields.matchType?.description || config?.fields.gameMode?.description;
 
   const sortedFormFields = useMemo<CreatorFieldDef[]>(
     () => ([...(config?.formFields ?? []), ...(config?.sharedFormFields ?? [])])
@@ -288,8 +300,19 @@ export default function CreatorMatchCreateScreen() {
     if (enabled('title')) payload.title = title.trim();
     if (enabled('description')) payload.description = description.trim();
     if (enabled('competitionType')) payload.competitionType = competitionType;
-    if (enabled('matchType') && matchType) payload.matchType = matchType;
-    if (enabled('gameMode') && gameMode) payload.gameMode = gameMode;
+    if (modeFieldEnabled && modeFieldRequired && !matchType) {
+      showToast('Choose a game mode', 'alert-circle');
+      return;
+    }
+    if (modeFieldEnabled && matchType) {
+      if (matchType === 'custom' && !customGameMode.trim()) {
+        showToast('Enter the custom game mode', 'alert-circle');
+        return;
+      }
+      payload.matchType = matchType;
+      payload.gameMode = matchType;
+      if (matchType === 'custom') payload.customGameMode = customGameMode.trim();
+    }
     if (enabled('map') && map) payload.map = map;
     if (enabled('teamMode') && teamMode) payload.teamMode = teamMode;
     if (enabled('registrationType')) payload.registrationType = registrationType;
@@ -402,17 +425,20 @@ export default function CreatorMatchCreateScreen() {
           </>
         ) : null}
 
-        {enabled('matchType') && matchTypeChoices.length > 0 ? (
+        {modeFieldEnabled && matchTypeChoices.length > 0 ? (
           <>
-            <Text style={styles.label}>{label('matchType', 'Game type')}{required('matchType') ? ' *' : ''}</Text>
-            {fieldDescription('matchType') ? <Text style={styles.hint}>{fieldDescription('matchType')}</Text> : null}
+            <Text style={styles.label}>{modeLabel}{modeFieldRequired ? ' *' : ''}</Text>
+            {modeDescription ? <Text style={styles.hint}>{modeDescription}</Text> : null}
             <View style={styles.chips}>
               {matchTypeChoices.map((o) => (
-                <Pressable key={o.id} onPress={() => setMatchType(o.id)} style={[styles.chip, matchType === o.id && styles.chipActive]}>
+                <Pressable key={o.id} onPress={() => { setMatchType(o.id); setGameMode(o.id); }} style={[styles.chip, matchType === o.id && styles.chipActive]}>
                   <Text style={[styles.chipText, matchType === o.id && styles.chipTextActive]}>{o.label}</Text>
                 </Pressable>
               ))}
             </View>
+            {matchType === 'custom' ? (
+              <Field label="Custom game mode *" value={customGameMode} onChange={setCustomGameMode} placeholder="Enter the game mode name" />
+            ) : null}
           </>
         ) : null}
 
@@ -424,20 +450,6 @@ export default function CreatorMatchCreateScreen() {
               {mapChoices.map((o) => (
                 <Pressable key={o.id} onPress={() => setMap(o.id)} style={[styles.chip, map === o.id && styles.chipActive]}>
                   <Text style={[styles.chipText, map === o.id && styles.chipTextActive]}>{o.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </>
-        ) : null}
-
-        {enabled('gameMode') && gameModeChoices.length > 0 ? (
-          <>
-            <Text style={styles.label}>{label('gameMode', 'Game mode')}{required('gameMode') ? ' *' : ''}</Text>
-            {fieldDescription('gameMode') ? <Text style={styles.hint}>{fieldDescription('gameMode')}</Text> : null}
-            <View style={styles.chips}>
-              {gameModeChoices.map((o) => (
-                <Pressable key={o.id} onPress={() => setGameMode(o.id)} style={[styles.chip, gameMode === o.id && styles.chipActive]}>
-                  <Text style={[styles.chipText, gameMode === o.id && styles.chipTextActive]}>{o.label}</Text>
                 </Pressable>
               ))}
             </View>

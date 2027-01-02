@@ -64,15 +64,14 @@ const FIELD_TYPES = [
   'date', 'time', 'datetime', 'image_upload', 'video_upload', 'image_url', 'video_url', 'toggle',
 ];
 const SELECTION_TYPES = ['select', 'single_choice', 'multi_choice'];
-type BuilderSection = 'fields' | 'options' | 'settings';
+type BuilderSection = 'fields' | 'settings';
 const BUILDER_SECTIONS: { id: BuilderSection; label: string; description: string }[] = [
-  { id: 'fields', label: 'Form fields', description: 'Choose what creators see and what they must fill in.' },
-  { id: 'options', label: 'Match choices', description: 'Set available game types, maps, modes, and team sizes.' },
+  { id: 'fields', label: 'Form fields & choices', description: 'Set up the creator form, game mode, maps, and team choices together.' },
   { id: 'settings', label: 'Media & advanced', description: 'Set banner uploads and optional conditional rules.' },
 ];
 const STANDARD_FIELD_GROUPS = [
   { title: 'Match basics', keys: ['title', 'description', 'coverImageUrl'] },
-  { title: 'Game setup', keys: ['competitionType', 'gameMode', 'map', 'teamMode', 'registrationType'] },
+  { title: 'Game setup', keys: ['competitionType', 'matchType', 'map', 'teamMode', 'registrationType'] },
   { title: 'Players and schedule', keys: ['maxPlayers', 'maxTeams', 'matchDate', 'startTime', 'registrationClosesAt'] },
   { title: 'Rules and messages', keys: ['rulesText', 'announcement'] },
 ];
@@ -81,19 +80,9 @@ const MATCH_TYPE_PRESETS: OptionItem[] = [
   { id: 'clash_squad', label: 'Clash Squad (CS)', enabled: true, order: 1 },
   { id: 'lone_wolf', label: 'Lone Wolf', enabled: true, order: 2 },
   { id: 'craftland', label: 'Craftland', enabled: true, order: 3 },
+  { id: 'custom', label: 'Custom', enabled: true, order: 4 },
 ];
 const FIELD_PRESETS = [
-  {
-    key: 'match_type',
-    label: 'Match type',
-    description: 'BR, CS, Lone Wolf, Craftland',
-    options: [
-      { value: 'battle_royale', label: 'Battle Royale (BR)', order: 0 },
-      { value: 'clash_squad', label: 'Clash Squad (CS)', order: 1 },
-      { value: 'lone_wolf', label: 'Lone Wolf', order: 2 },
-      { value: 'craftland', label: 'Craftland', order: 3 },
-    ],
-  },
   {
     key: 'entry_type',
     label: 'Entry type',
@@ -164,14 +153,20 @@ export function CreatorMatchFormBuilderPanel() {
     setError(null);
     try {
       const data = await apiRequest<{ config: Config }>('/api/admin/creator-matches/config');
+      const options = data.config.matchTypes ?? data.config.gameModes ?? [];
+      const matchTypes = options.some((option) => option.id === 'custom')
+        ? options
+        : [...options, { id: 'custom', label: 'Custom', enabled: true, order: options.length }];
+      const gameModeField = data.config.fields.matchType ?? data.config.fields.gameMode;
       setConfig({
         ...data.config,
+        fields: { ...data.config.fields, matchType: gameModeField, gameMode: gameModeField },
         formFields: data.config.formFields ?? [],
         sharedFormFields: data.config.sharedFormFields ?? [],
         sharedFieldKeys: data.config.sharedFieldKeys ?? [],
-        matchTypes: data.config.matchTypes ?? [],
+        matchTypes,
         maps: data.config.maps ?? [],
-        gameModes: data.config.gameModes ?? [],
+        gameModes: matchTypes,
         teamModes: data.config.teamModes ?? [],
         allowedBannerMediaTypes: data.config.allowedBannerMediaTypes ?? ['image', 'video'],
         maxMediaSizeMb: data.config.maxMediaSizeMb ?? 25,
@@ -197,7 +192,7 @@ export function CreatorMatchFormBuilderPanel() {
           sharedFieldKeys: config.sharedFieldKeys ?? (config.sharedFormFields ?? []).map((field) => field.key),
           matchTypes: config.matchTypes ?? [],
           maps: config.maps ?? [],
-          gameModes: config.gameModes ?? [],
+          gameModes: config.matchTypes ?? [],
           teamModes: config.teamModes ?? [],
           allowedBannerMediaTypes: config.allowedBannerMediaTypes ?? ['image', 'video'],
           maxMediaSizeMb: config.maxMediaSizeMb ?? 25,
@@ -225,28 +220,39 @@ export function CreatorMatchFormBuilderPanel() {
   }
 
   const fields = config.formFields ?? [];
-  const standardFieldKeys = new Set(STANDARD_FIELD_GROUPS.flatMap((group) => group.keys));
+  const standardFieldKeys = new Set([...STANDARD_FIELD_GROUPS.flatMap((group) => group.keys), 'gameMode']);
   const otherStandardFields = Object.entries(config.fields).filter(([key]) => !standardFieldKeys.has(key));
+  const updateBuiltInField = (key: string, patch: Partial<Config['fields'][string]>) => {
+    const current = config.fields[key] ?? config.fields.matchType ?? config.fields.gameMode;
+    if (!current) return;
+    const updated = { ...current, ...patch };
+    const fields = { ...config.fields, [key]: updated };
+    if (key === 'matchType' || key === 'gameMode') {
+      fields.matchType = updated;
+      fields.gameMode = updated;
+    }
+    setConfig({ ...config, fields });
+  };
   const renderStandardField = ([key, field]: [string, Config['fields'][string]]) => (
     <div key={key} className="rounded-lg border border-border p-3">
       <div className="grid items-center gap-3 sm:grid-cols-[minmax(120px,0.7fr)_minmax(180px,1.3fr)_auto_auto]">
-        <span className="text-sm font-semibold">{labelFor(key)}</span>
+        <span className="text-sm font-semibold">{key === 'matchType' ? 'Game mode' : key === 'competitionType' ? 'Match category' : labelFor(key)}</span>
         <input
           className="input"
           aria-label={`${key} label`}
           placeholder="Label shown to creators"
           value={field.label ?? ''}
-          onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, label: e.target.value } } })}
+          onChange={(e) => updateBuiltInField(key, { label: e.target.value })}
         />
-        <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={field.enabled} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, enabled: e.target.checked } } })} />Show</label>
-        <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={field.required} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, required: e.target.checked } } })} />Required</label>
+        <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={field.enabled} onChange={(e) => updateBuiltInField(key, { enabled: e.target.checked })} />Show</label>
+        <label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={field.required} onChange={(e) => updateBuiltInField(key, { required: e.target.checked })} />Required</label>
       </div>
       <details className="mt-2">
         <summary className="cursor-pointer text-xs text-slate-400">Optional help text and defaults</summary>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
-          <input className="input" aria-label={`${key} description`} placeholder="Help text" value={field.description ?? ''} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, description: e.target.value } } })} />
-          <input className="input" aria-label={`${key} placeholder`} placeholder="Placeholder text" value={field.placeholder ?? ''} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, placeholder: e.target.value } } })} />
-          <input className="input" aria-label={`${key} default value`} placeholder="Default value (optional)" value={field.defaultValue != null ? String(field.defaultValue) : ''} onChange={(e) => setConfig({ ...config, fields: { ...config.fields, [key]: { ...field, defaultValue: e.target.value } } })} />
+          <input className="input" aria-label={`${key} description`} placeholder="Help text" value={field.description ?? ''} onChange={(e) => updateBuiltInField(key, { description: e.target.value })} />
+          <input className="input" aria-label={`${key} placeholder`} placeholder="Placeholder text" value={field.placeholder ?? ''} onChange={(e) => updateBuiltInField(key, { placeholder: e.target.value })} />
+          <input className="input" aria-label={`${key} default value`} placeholder="Default value (optional)" value={field.defaultValue != null ? String(field.defaultValue) : ''} onChange={(e) => updateBuiltInField(key, { defaultValue: e.target.value })} />
         </div>
       </details>
     </div>
@@ -343,9 +349,13 @@ export function CreatorMatchFormBuilderPanel() {
     updateRule(index, { actions: rule.actions.map((item, i) => i === 0 ? { ...item, ...patch } : item) });
   };
 
-  const optionList = (key: 'matchTypes' | 'maps' | 'gameModes' | 'teamModes', title: string) => {
+  const optionList = (key: 'matchTypes' | 'maps' | 'teamModes', title: string) => {
     const list = (config[key] ?? []).slice().sort((a, b) => a.order - b.order);
-    const setList = (next: OptionItem[]) => setConfig({ ...config, [key]: next });
+    const setList = (next: OptionItem[]) => setConfig({
+      ...config,
+      [key]: next,
+      ...(key === 'matchTypes' ? { gameModes: next } : {}),
+    });
     const updateOptionItem = (index: number, patch: Partial<OptionItem>) =>
       setList(list.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
     const moveOption = (index: number, direction: -1 | 1) => {
@@ -378,7 +388,7 @@ export function CreatorMatchFormBuilderPanel() {
         </div>
         {key === 'matchTypes' ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-raised p-3">
-            <p className="text-xs text-slate-300">Quick preset: Battle Royale, Clash Squad, Lone Wolf, and Craftland.</p>
+            <p className="text-xs text-slate-300">Quick preset: Battle Royale, Clash Squad, Lone Wolf, Craftland, and Custom.</p>
             <button className="btn-secondary btn-sm" onClick={addCommonMatchTypes}>Add common match types</button>
           </div>
         ) : null}
@@ -397,12 +407,14 @@ export function CreatorMatchFormBuilderPanel() {
             ) : null}
             <button className="btn-secondary btn-sm" aria-label="Move choice up" title="Move up" onClick={() => moveOption(i, -1)}>↑</button>
             <button className="btn-secondary btn-sm" aria-label="Move choice down" title="Move down" onClick={() => moveOption(i, 1)}>↓</button>
-            <button className="btn-secondary btn-sm" onClick={() => setList(list.filter((_, idx) => idx !== i))}>Remove</button>
+            {o.id !== 'custom' ? <button className="btn-secondary btn-sm" onClick={() => setList(list.filter((_, idx) => idx !== i))}>Remove</button> : null}
             </div>
-            <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-slate-400">Advanced: internal value</summary>
-              <input className="input mt-2 max-w-sm" aria-label={`${title} internal value`} placeholder="Internal value (leave unchanged unless needed)" value={o.id} onChange={(e) => updateOptionItem(i, { id: e.target.value })} />
-            </details>
+            {o.id !== 'custom' ? (
+              <details className="mt-2">
+                <summary className="cursor-pointer text-xs text-slate-400">Advanced: internal value</summary>
+                <input className="input mt-2 max-w-sm" aria-label={`${title} internal value`} placeholder="Internal value (leave unchanged unless needed)" value={o.id} onChange={(e) => updateOptionItem(i, { id: e.target.value })} />
+              </details>
+            ) : null}
           </div>
         ))}
         {list.length === 0 ? <p className="text-xs text-slate-400">No options.</p> : null}
@@ -522,12 +534,23 @@ export function CreatorMatchFormBuilderPanel() {
           <p className="text-xs text-slate-400">Start with Match basics. Turn fields on or off, mark required fields, and choose the label creators see.</p>
         </div>
         {STANDARD_FIELD_GROUPS.map((group, index) => {
-          const groupFields = group.keys.flatMap((key) => config.fields[key] ? [[key, config.fields[key]] as [string, Config['fields'][string]]] : []);
+          const groupFields = group.keys.flatMap((key) => {
+            const field = key === 'matchType' ? config.fields.matchType ?? config.fields.gameMode : config.fields[key];
+            return field ? [[key, field] as [string, Config['fields'][string]]] : [];
+          });
           if (!groupFields.length) return null;
           return (
-            <details key={group.title} open={index === 0} className="rounded-lg border border-border p-3">
+            <details key={group.title} open={index === 0 || group.title === 'Game setup'} className="rounded-lg border border-border p-3">
               <summary className="cursor-pointer font-semibold">{group.title} ({groupFields.length})</summary>
               <div className="mt-3 space-y-2">{groupFields.map(renderStandardField)}</div>
+              {group.title === 'Game setup' ? (
+                <div className="mt-4 space-y-3 border-t border-border pt-4">
+                  <h3 className="text-sm font-semibold">Choices creators can select</h3>
+                  {optionList('matchTypes', 'Game modes')}
+                  {optionList('maps', 'Maps')}
+                  {optionList('teamModes', 'Participation (Solo / Duo / Squad)')}
+                </div>
+              ) : null}
             </details>
           );
         })}
@@ -648,15 +671,6 @@ export function CreatorMatchFormBuilderPanel() {
         {fields.length === 0 ? <p className="text-xs text-slate-400">No dynamic fields yet — creators only see the built-in fields.</p> : null}
       </div>
       </>
-      ) : null}
-
-      {section === 'options' ? (
-        <div className="mt-4 space-y-4">
-          {optionList('matchTypes', 'Game types (BR, CS, Lone Wolf, Craftland…)')}
-          {optionList('maps', 'Maps (Bermuda, Purgatory, …)')}
-          {optionList('gameModes', 'Game modes')}
-          {optionList('teamModes', 'Participation modes (solo / duo / squad and custom)')}
-        </div>
       ) : null}
 
       <div className="mt-4">

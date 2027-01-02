@@ -30,14 +30,14 @@ test('creator input: required fields enforced', () => {
 test('creator input: disabled field rejected', () => {
   const c = cfg({ fields: { ...DEFAULT_CREATOR_FIELDS, map: { enabled: false, required: false } } });
   const err = validateCreatorInput(c, {
-    title: 'T', description: 'D', competitionType: 'fun', registrationType: 'team', matchDate: '2099-01-01', startTime: '10:00', map: 'Bermuda',
+    title: 'T', description: 'D', competitionType: 'fun', matchType: 'br', registrationType: 'team', matchDate: '2099-01-01', startTime: '10:00', map: 'Bermuda',
   });
   assert.equal(err?.code, 'field_disabled');
 });
 
 test('creator input: competition type must be admin-allowed (no eSports)', () => {
   const c = cfg();
-  const base = { title: 'T', description: 'D', registrationType: 'team', matchDate: '2099-01-01', startTime: '10:00' };
+  const base = { title: 'T', description: 'D', matchType: 'br', registrationType: 'team', matchDate: '2099-01-01', startTime: '10:00' };
   assert.equal(validateCreatorInput(c, { ...base, competitionType: 'esports' })?.code, 'invalid_type');
   assert.equal(validateCreatorInput(c, { ...base, competitionType: 'fun' }), null);
 });
@@ -45,7 +45,7 @@ test('creator input: competition type must be admin-allowed (no eSports)', () =>
 test('creator input: valid full input passes', () => {
   const c = cfg();
   const ok = validateCreatorInput(c, {
-    title: 'Friday Cup', description: 'Fun match', competitionType: 'fun', registrationType: 'team', matchDate: '2099-01-01', startTime: '20:00',
+    title: 'Friday Cup', description: 'Fun match', competitionType: 'fun', matchType: 'br', registrationType: 'team', matchDate: '2099-01-01', startTime: '20:00',
   });
   assert.equal(ok, null);
 });
@@ -53,8 +53,22 @@ test('creator input: valid full input passes', () => {
 /* -------- dynamic admin-defined form fields (form builder) -------- */
 
 const BASE_INPUT = {
-  title: 'T', description: 'D', competitionType: 'fun', registrationType: 'team', matchDate: '2099-01-01', startTime: '10:00',
+  title: 'T', description: 'D', competitionType: 'fun', matchType: 'br', registrationType: 'team', matchDate: '2099-01-01', startTime: '10:00',
 };
+
+test('creator game type and mode share one validated choice, with legacy gameMode requests supported', () => {
+  const c = cfg();
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'cs', gameMode: 'cs' }), null);
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'not-configured' })?.code, 'invalid_option');
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: undefined, gameMode: 'lone_wolf' }), null);
+});
+
+test('custom creator game mode requires and accepts a custom name', () => {
+  const c = cfg();
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'custom', gameMode: 'custom' })?.code, 'field_required');
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'custom', gameMode: 'custom', customGameMode: 'Payload Rush' }), null);
+  assert.equal(validateCreatorInput(c, { ...BASE_INPUT, matchType: 'br', customGameMode: 'Payload Rush' })?.code, 'invalid_option');
+});
 
 const entryTypeField = {
   id: 'f1', key: 'entryType', label: 'Entry Type', description: '', placeholder: '', type: 'select',
@@ -128,6 +142,7 @@ test('creator conditional rules control required fields on the backend', () => {
 test('creator request schema rejects unsafe banner URLs', () => {
   const parsed = CreatorMatchInputSchema.safeParse({ bannerMediaType: 'video', videoUrl: 'javascript:alert(1)' });
   assert.equal(parsed.success, false);
+  assert.equal(CreatorMatchInputSchema.safeParse({ matchType: 'custom', customGameMode: 'Payload Rush' }).success, true);
 });
 
 test('creator admin config rejects duplicate custom field keys and option IDs', () => {

@@ -876,6 +876,7 @@ export const CreatorMatchInputSchema = z
     /** Game-specific type (BR, CS, Lone Wolf, Craftland, custom). */
     matchType: z.string().trim().max(40).optional(),
     gameMode: z.string().trim().max(40).optional(),
+    customGameMode: z.string().trim().max(80).optional(),
     map: z.string().trim().max(40).optional(),
     teamMode: z.string().trim().max(40).optional(),
     /** Solo = individual registration; Duo/Squad = team registration. */
